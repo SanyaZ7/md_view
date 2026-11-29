@@ -4,6 +4,7 @@
 #include "MarkdownCodeBlocks.h"
 #include "MarkdownHtmlRenderer.h"
 #include "MarkdownMathObjects.h"
+#include "MarkdownSvgObject.h"
 #include "FontUtils.h"
 
 #include <QAction>
@@ -77,6 +78,16 @@ void MarkdownGraphicsView::setTabStopWidth(int width)
 int MarkdownGraphicsView::tabStopWidth() const
 {
     return tab_stop_width_;
+}
+
+void MarkdownGraphicsView::setBaseDir(const QString& dir)
+{
+    base_dir_ = dir;
+}
+
+QString MarkdownGraphicsView::baseDir() const
+{
+    return base_dir_;
 }
 
 bool MarkdownGraphicsView::renderMode() const
@@ -197,6 +208,19 @@ void MarkdownGraphicsView::render_document()
     if (math_document) {
         MarkdownMathObjects::registerHandlers(math_document);
         MarkdownMathObjects::installObjects(math_document);
+    }
+
+    /*
+     * SVG-изображения передаются рендерером как маркерные токены
+     * U+E030 <url> U+E031. Регистрируем inline-объект и превращаем
+     * токены в ObjectReplacementCharacter, чтобы картинка рисовалась
+     * средствами Qt (imageformats-плагин qsvg).
+     */
+    QTextDocument* svg_document = item->document();
+
+    if (svg_document) {
+        MarkdownSvgObjects::registerHandler(svg_document);
+        MarkdownSvgObjects::installObjects(svg_document, base_dir_);
     }
 
     item->setTextWidth(document_width);

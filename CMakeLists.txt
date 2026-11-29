@@ -21,6 +21,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 find_package(QT NAMES Qt6 Qt5 COMPONENTS Widgets REQUIRED)
 find_package(Qt${QT_VERSION_MAJOR} COMPONENTS Widgets REQUIRED)
+find_package(Qt${QT_VERSION_MAJOR} OPTIONAL_COMPONENTS Svg)
 
 
 # ============================================================
@@ -148,6 +149,9 @@ set(PROJECT_SOURCES
     MarkdownMathObjects.cpp
     MarkdownMathObjects.h
 
+    MarkdownSvgObject.cpp
+    MarkdownSvgObject.h
+
     MarkdownCodeBlocks.cpp
     MarkdownCodeBlocks.h
 
@@ -230,6 +234,13 @@ target_link_libraries(md_view
         Tex_AST_v2
         highlight
 )
+
+if(TARGET Qt${QT_VERSION_MAJOR}::Svg)
+    target_link_libraries(md_view
+        PRIVATE
+            Qt${QT_VERSION_MAJOR}::Svg
+    )
+endif()
 
 
 # ============================================================

@@ -521,6 +521,10 @@ void EditorWidget::setFilePath(const QString &filePath)
 {
     m_filePath = filePath;
     m_editor->setFilePath(filePath);
+
+    if (m_markdownView) {
+        m_markdownView->setBaseDir(QFileInfo(filePath).absolutePath());
+    }
 }
 
 QString EditorWidget::filePath() const

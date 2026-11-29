@@ -45,6 +45,13 @@ public:
     void setTabStopWidth(int width);
     int tabStopWidth() const;
 
+    /*
+     * Базовая директория md-файла для разрешения относительных
+     * путей SVG-изображений.
+     */
+    void setBaseDir(const QString& dir);
+    QString baseDir() const;
+
 signals:
     void renderModeRequested(bool enabled);
 
@@ -109,6 +116,12 @@ private:
 
     std::vector<CodeBlockEditor*> code_blocks_;
     CodeBlockEditor* active_code_block_ = nullptr;
+
+    /*
+     * Базовая директория md-файла для разрешения относительных
+     * путей SVG-изображений.
+     */
+    QString base_dir_;
 };
 
 #endif // MARKDOWN_GRAPHICS_VIEW_H

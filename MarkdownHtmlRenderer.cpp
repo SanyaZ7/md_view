@@ -134,13 +134,31 @@ QString inline_to_html(const MarkdownNode& node)
                 + QStringLiteral("</a>");
         }
 
-        case NodeType::Image:
+        case NodeType::Image: {
+            const QString url = utf8(node.url);
+            if (url.endsWith(QStringLiteral(".svg"), Qt::CaseInsensitive)) {
+                /*
+                 * SVG отображается через QTextObjectInterface в
+                 * MarkdownGraphicsView. Рендерер передаёт источник
+                 * маркерной последовательностью U+E030 <source> U+E031:
+                 * URL файла или сам SVG-контент (начинается с '<').
+                 *
+                 * Содержимое экранируется, чтобы не сломать HTML; в
+                 * QTextDocument оно раскрывается обратно и читается
+                 * installObjects() из plain text.
+                 */
+                return QString(QChar(0xE030))
+                    + url.toHtmlEscaped()
+                    + QString(QChar(0xE031));
+            }
+
             return QStringLiteral(
                        "<img src=\"%1\" alt=\"%2\" "
                        "style=\"max-width:100%;\">")
                 .arg(
-                    utf8(node.url).toHtmlEscaped(),
+                    url.toHtmlEscaped(),
                     markdown_text_to_html(node.content));
+        }
 
         default:
             break;
@@ -311,6 +329,21 @@ QString node_to_html(
                 options);
 
         case NodeType::CodeBlock: {
+            const QString language =
+                QString::fromStdString(node.language).trimmed().toLower();
+
+            if (language == QStringLiteral("svg")) {
+                const QString svg_content = utf8(node.content).trimmed();
+                if (!svg_content.isEmpty()) {
+                    return nav_prefix
+                        + QStringLiteral("<div style=\"margin:0 0 12px 0;\">")
+                        + QString(QChar(0xE030))
+                        + svg_content.toHtmlEscaped()
+                        + QString(QChar(0xE031))
+                        + QStringLiteral("</div>");
+                }
+            }
+
             const QString code = utf8(node.content);
 
             const int index =
