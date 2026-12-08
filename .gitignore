@@ -1,0 +1,13 @@
+# Build directories (Windows)
+/build-win64/
+/dist-win64/
+
+# CMake / Ninja artifacts in project root
+/compile_commands.json
+*.obj
+*.pdb
+*.ilk
+*.exe
+
+# Qt Creator
+CMakeLists.txt.user
