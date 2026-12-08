@@ -14,8 +14,17 @@ inline QFont make_code_font(int point_size = -1)
         font.setPointSize(point_size);
     }
 
-#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
-    font.setFallbackFamilies({
+#if QT_VERSION >= QT_VERSION_CHECK(5, 13, 0)
+    /*
+     * Список семейств: основной шрифт плюс резервные для символов,
+     * которых нет в основном (эмодзи, отдельные математические знаки).
+     *
+     * QFont::setFallbackFamilies() отсутствует в публичном API Qt,
+     * поэтому используется QFont::setFamilies(): первое семейство
+     * является основным, остальные — резервными.
+     */
+    font.setFamilies({
+        QStringLiteral("Noto Sans Mono"),
         QStringLiteral("Noto Color Emoji"),
         QStringLiteral("Noto Emoji"),
         QStringLiteral("Symbola"),
