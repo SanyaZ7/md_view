@@ -70,7 +70,7 @@ $(a+b)$, $[x-y]$, $\left(\frac{a}{b}\right)$, $|\psi|^2$.
 
 Множества: $x \in A$, $A \subset B$, $A \cup B$, $A \cap B$, $\emptyset$, $\forall x$, $\exists y$.
 
-Прочее: $\cdots$, $\emptyset$, $\copyright$ не поддерживается.
+Прочее: $\cdots$, $\star$, $\circ$, $\bullet$, $\div$, $\wedge$, $\vee$.
 
 ## 9. Чего пока нет (выводится как текст команды)
 
