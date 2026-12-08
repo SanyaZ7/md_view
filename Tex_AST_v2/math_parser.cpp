@@ -574,12 +574,12 @@ AstNodePtr Parser::parse_atom()
         in_pipe_ = previous_in_pipe;
 
         /*
-         * На текущем этапе модуль хранится как Identifier.
-         * Это сохраняет существующую модель AST.
+         * Модуль хранится как Group с вертикальными чертами: содержимое
+         * рендерится обычным образом, а не как исходный текст.
          */
-        return std::make_unique<Identifier>(
-            "|" +
-            result->to_string() +
+        return std::make_unique<Group>(
+            std::move(result),
+            "|",
             "|"
         );
     }
