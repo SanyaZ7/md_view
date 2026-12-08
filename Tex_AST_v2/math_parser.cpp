@@ -381,7 +381,19 @@ AstNodePtr Parser::parse_atom()
         if (name == "hat" ||
             name == "mathbf" ||
             name == "sqrt" ||
-            name == "mathcal") {
+            name == "mathcal" ||
+            name == "text" ||
+            name == "mbox" ||
+            name == "textrm" ||
+            name == "mathrm" ||
+            name == "operatorname" ||
+            name == "mathbb" ||
+            name == "vec" ||
+            name == "bar" ||
+            name == "overline" ||
+            name == "underline" ||
+            name == "tilde" ||
+            name == "widehat") {
             if (!expect(
                     TokenKind::LBrace,
                     "после команды \\" +
