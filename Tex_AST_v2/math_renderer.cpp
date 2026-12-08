@@ -97,6 +97,108 @@ std::string render_inline_formula(
         };
 
     /*
+     * Текст аргумента без курсивных тегов: используется там, где
+     * нужно получить «чистые» символы (акценты, прямые шрифты).
+     */
+    const auto plain_letters =
+        [](const std::string& html) {
+            std::string result = html;
+
+            const std::string italic_open = "<i>";
+            const std::string italic_close = "</i>";
+
+            std::size_t position = 0;
+
+            while ((position = result.find(italic_open, position))
+                   != std::string::npos) {
+                result.replace(position, italic_open.size(), std::string());
+            }
+
+            position = 0;
+
+            while ((position = result.find(italic_close, position))
+                   != std::string::npos) {
+                result.replace(position, italic_close.size(), std::string());
+            }
+
+            return result;
+        };
+
+    /*
+     * Прямой (не курсивный) текст: используется для \text, \mathrm,
+     * \operatorname и имён функций-операторов. Идентификаторы внутри
+     * аргумента приходят в виде <i>…</i>, поэтому курсив снимается.
+     */
+    const auto upright_html =
+        [&plain_letters](const std::string& html) {
+            return std::string("<span style=\"font-style:normal;\">") +
+                   plain_letters(html) +
+                   "</span>";
+        };
+
+    /*
+     * Двухшрифтовые (double-struck) буквы для \mathbb: ℝ, ℕ, ℤ, ℚ, ℂ.
+     * Заглавные латинские буквы лежат в блоке U+1D538..U+1D56B, кроме
+     * C, H, N, P, Q, R, Z — эти символы определены в Letterlike Symbols.
+     */
+    const auto double_struck =
+        [](const std::string& letters) {
+            std::string result;
+
+            for (char letter : letters) {
+                switch (letter) {
+                    case 'C': result += "\xE2\x84\x82"; continue;
+                    case 'H': result += "\xE2\x84\x8D"; continue;
+                    case 'N': result += "\xE2\x84\x95"; continue;
+                    case 'P': result += "\xE2\x84\x99"; continue;
+                    case 'Q': result += "\xE2\x84\x9A"; continue;
+                    case 'R': result += "\xE2\x84\x9D"; continue;
+                    case 'Z': result += "\xE2\x84\xA4"; continue;
+                    default: break;
+                }
+
+                if (letter >= 'A' && letter <= 'Z') {
+                    const unsigned int code =
+                        0x1D538u +
+                        static_cast<unsigned int>(letter - 'A');
+
+                    result.push_back(
+                        static_cast<char>(0xE0 | (code >> 12)));
+                    result.push_back(
+                        static_cast<char>(0x80 | ((code >> 6) & 0x3F)));
+                    result.push_back(
+                        static_cast<char>(0x80 | (code & 0x3F)));
+                    continue;
+                }
+
+                result.push_back(letter);
+            }
+
+            return result;
+        };
+
+    /*
+     * Комбинируемые диакритические знаки для \vec, \bar, \tilde:
+     * знак добавляется после аргумента и рисуется над ним.
+     */
+    const auto combining_above =
+        [](const std::string& name) -> const char* {
+            if (name == "vec") {
+                return "\xE2\x83\x97";        /* U+20D7, стрелка сверху */
+            }
+
+            if (name == "bar" || name == "overline") {
+                return "\xCC\x85";            /* U+0305, надчёркивание */
+            }
+
+            if (name == "underline") {
+                return "\xCC\xB2";            /* U+0332, подчёркивание */
+            }
+
+            return "\xCC\x83";                /* U+0303, тильда */
+        };
+
+    /*
      * Символы, которые lexer/parser передают как GreekSymbol
      * или которые дополнительно используются renderer-ом
      * для команд LaTeX.
@@ -601,6 +703,41 @@ std::string render_inline_formula(
                 return std::string("℘");
             }
 
+            /*
+             * Функции-операторы печатаются прямым шрифтом, как в LaTeX:
+             * \lim, \sin, \log, \det, ... Пределы и индексы у них
+             * остаются подстрочными/надстрочными.
+             */
+            if (name == "lim" || name == "limsup" || name == "liminf" ||
+                name == "max" || name == "min" || name == "sup" ||
+                name == "inf" || name == "arg" || name == "deg" ||
+                name == "det" || name == "dim" || name == "exp" ||
+                name == "gcd" || name == "hom" || name == "ker" ||
+                name == "lg" || name == "ln" || name == "log" ||
+                name == "Pr" || name == "sin" || name == "cos" ||
+                name == "tan" || name == "cot" || name == "sec" ||
+                name == "csc" || name == "arcsin" || name == "arccos" ||
+                name == "arctan" || name == "sinh" || name == "cosh" ||
+                name == "tanh") {
+                return name;
+            }
+
+            /*
+             * Пробелы: \, \; \: \! и \quad \qquad — в обычную
+             * и широкую (em space) ширину соответственно.
+             */
+            if (name == "," || name == ";" || name == ":" || name == "!") {
+                return std::string("\u2009");         /* тонкий пробел */
+            }
+
+            if (name == "quad") {
+                return std::string("\u2003");         /* em space */
+            }
+
+            if (name == "qquad") {
+                return std::string("\u2003\u2003");
+            }
+
             const std::string symbol =
                 greek_symbol(name);
 
@@ -689,10 +826,12 @@ std::string render_inline_formula(
                     return escape_html(symbol);
                 }
 
-                return escape_html(
-                    std::string("\\") +
-                    command->name
-                );
+                /*
+                 * Неизвестная команда без аргумента: печатаем её имя
+                 * прямым шрифтом, без обратной косой черты, чтобы в
+                 * предпросмотре не появлялось «\foo».
+                 */
+                return escape_html(command->name);
             }
 
             /*
@@ -763,17 +902,55 @@ if (name == "mathbf") {
                 }
 
                 /*
-                 * Защита на случай появления новой команды,
-                 * которую parser уже научился хранить,
-                 * но renderer ещё не умеет рисовать.
+                 * Текст и прямые шрифты внутри формулы:
+                 * \text{…}, \mathrm{…}, \operatorname{…}, \mbox{…},
+                 * \textrm{…} — выводятся прямым шрифтом без курсива.
                  */
-                return escape_html(
-                           std::string("\\") +
-                           name +
-                           "{"
-                       ) +
-                       argument +
-                       "}";
+                if (name == "text" || name == "mathrm" ||
+                    name == "operatorname" || name == "mbox" ||
+                    name == "textrm") {
+                    return upright_html(argument);
+                }
+
+                /*
+                 * \mathbb{R} — двухшрифтовые буквы (ℝ, ℕ, ℤ, ℚ, ℂ).
+                 * Берём исходное имя из AST, чтобы заменить именно
+                 * буквы, а не готовую HTML-разметку.
+                 */
+                if (name == "mathbb") {
+                    if (command->argument) {
+                        if (const Identifier* identifier =
+                                dynamic_cast<const Identifier*>(
+                                    command->argument.get())) {
+                            return escape_html(
+                                double_struck(identifier->name));
+                        }
+                    }
+
+                    return escape_html(
+                        double_struck(argument));
+                }
+
+                /*
+                 * Акценты: \vec{v}, \bar{x}, \overline{x}, \tilde{x},
+                 * \underline{x}. Знак добавляется комбинируемым
+                 * символом сразу после аргумента.
+                 */
+                if (name == "vec" || name == "bar" ||
+                    name == "overline" || name == "underline" ||
+                    name == "tilde" || name == "widehat") {
+                    return std::string("<i>") +
+                           plain_letters(argument) +
+                           combining_above(name) +
+                           "</i>";
+                }
+
+                /*
+                 * Неизвестная команда с аргументом: показываем только
+                 * аргумент прямым шрифтом, чтобы в предпросмотре не
+                 * появлялось «\foo{…}».
+                 */
+                return upright_html(argument);
             }
 
             /*

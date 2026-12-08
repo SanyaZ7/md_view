@@ -21,6 +21,13 @@ QString markdown_text_to_html(const std::string& value)
     text.replace(QStringLiteral("&apos;"), QStringLiteral("'"));
     text.replace(QStringLiteral("&amp;"), QStringLiteral("&"));
 
+    /*
+     * Обратная косая черта перед долларом экранирует его: \$ — это
+     * литеральный знак доллара, а не начало формулы (в формулу он не
+     * превращается, см. MathInlineLexer). Сама косая черта не выводится.
+     */
+    text.replace(QStringLiteral("\\$"), QStringLiteral("$"));
+
     return text.toHtmlEscaped();
 }
 
@@ -164,7 +171,7 @@ QString inline_to_html(const MarkdownNode& node)
             break;
     }
 
-    return escape_html(node.content);
+    return markdown_text_to_html(node.content);
 }
 
 QString children_to_html(const MarkdownNode& node)

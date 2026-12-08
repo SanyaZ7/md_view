@@ -406,8 +406,35 @@ LexerResult MathInlineLexer::try_consume(
      * и не должна распознаваться как inline-формула.
      */
     if (buffer[position] == '$') {
+        /*
+         * \$ — экранированный доллар: формула не начинается.
+         * Косая черта экранирует, только если перед долларом стоит
+         * нечётное количество обратных косых черт.
+         */
+        std::size_t backslashes = 0;
+
+        for (std::size_t index = position;
+             index > 0 && buffer[index - 1] == '\\';
+             --index) {
+            ++backslashes;
+        }
+
+        if (backslashes % 2 == 1) {
+            return {0, {}, false};
+        }
+
         if (position + 1 < length &&
             buffer[position + 1] == '$') {
+            return {0, {}, false};
+        }
+
+        /*
+         * Открывающий $ не может стоять непосредственно перед
+         * пробелом: «$ 5» — это текст, а не формула.
+         */
+        if (position + 1 < length &&
+            (buffer[position + 1] == ' ' ||
+             buffer[position + 1] == '\t')) {
             return {0, {}, false};
         }
 
@@ -430,6 +457,23 @@ LexerResult MathInlineLexer::try_consume(
                 }
 
                 if (closing == position + 1) {
+                    return {0, {}, false};
+                }
+
+                /*
+                 * Закрывающий $ не может стоять после пробела и
+                 * перед цифрой: «Цена: $5 и $10» — это текст,
+                 * а не формула «5 и ».
+                 */
+                if (buffer[closing - 1] == ' ' ||
+                    buffer[closing - 1] == '\t') {
+                    return {0, {}, false};
+                }
+
+                if (closing + 1 < length &&
+                    std::isdigit(
+                        static_cast<unsigned char>(
+                            buffer[closing + 1]))) {
                     return {0, {}, false};
                 }
 
