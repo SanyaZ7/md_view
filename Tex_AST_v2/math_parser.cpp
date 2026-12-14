@@ -381,7 +381,19 @@ AstNodePtr Parser::parse_atom()
         if (name == "hat" ||
             name == "mathbf" ||
             name == "sqrt" ||
-            name == "mathcal") {
+            name == "mathcal" ||
+            name == "text" ||
+            name == "mbox" ||
+            name == "textrm" ||
+            name == "mathrm" ||
+            name == "operatorname" ||
+            name == "mathbb" ||
+            name == "vec" ||
+            name == "bar" ||
+            name == "overline" ||
+            name == "underline" ||
+            name == "tilde" ||
+            name == "widehat") {
             if (!expect(
                     TokenKind::LBrace,
                     "после команды \\" +
@@ -562,12 +574,12 @@ AstNodePtr Parser::parse_atom()
         in_pipe_ = previous_in_pipe;
 
         /*
-         * На текущем этапе модуль хранится как Identifier.
-         * Это сохраняет существующую модель AST.
+         * Модуль хранится как Group с вертикальными чертами: содержимое
+         * рендерится обычным образом, а не как исходный текст.
          */
-        return std::make_unique<Identifier>(
-            "|" +
-            result->to_string() +
+        return std::make_unique<Group>(
+            std::move(result),
+            "|",
             "|"
         );
     }
