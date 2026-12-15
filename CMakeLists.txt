@@ -25,6 +25,90 @@ find_package(Qt${QT_VERSION_MAJOR} OPTIONAL_COMPONENTS Svg)
 
 
 # ============================================================
+# Internal libraries
+#
+# Linux: prebuilt shared libraries are imported from the
+#        subdirectories (each one is built by its own Makefile:
+#        md_lexer_v2, Tex_AST_v2, highlight).
+# Windows: the same sources are compiled here as static
+#        libraries, so the whole project builds in a single
+#        CMake pass without a POSIX shell.
+# ============================================================
+
+set(MD_LEXER_DIR
+    "${CMAKE_CURRENT_SOURCE_DIR}/md_lexer_v2"
+)
+
+set(TEX_AST_DIR
+    "${CMAKE_CURRENT_SOURCE_DIR}/Tex_AST_v2"
+)
+
+set(HIGHLIGHT_DIR
+    "${CMAKE_CURRENT_SOURCE_DIR}/highlight"
+)
+
+if(WIN32)
+
+    # ========================================================
+    # Windows: internal libraries built from source
+    #
+    # tree-sitter is not used on Windows yet, so highlight is
+    # built with NoopBackend.cpp: exactly the same API, syntax
+    # highlighting disabled, application fully functional.
+    # ========================================================
+
+    add_library(md_lexer_v2 STATIC
+        md_lexer_v2/CommonUtils.cpp
+        md_lexer_v2/Lexers.cpp
+        md_lexer_v2/MarkdownParser.cpp
+    )
+
+    target_include_directories(md_lexer_v2
+        PUBLIC
+            "${MD_LEXER_DIR}"
+    )
+
+    set_target_properties(md_lexer_v2 PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+    )
+
+    add_library(Tex_AST_v2 STATIC
+        Tex_AST_v2/math_lexer.cpp
+        Tex_AST_v2/math_parser.cpp
+        Tex_AST_v2/math_renderer.cpp
+    )
+
+    target_include_directories(Tex_AST_v2
+        PUBLIC
+            "${TEX_AST_DIR}"
+    )
+
+    set_target_properties(Tex_AST_v2 PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+    )
+
+    add_library(highlight STATIC
+        highlight/ColorScheme.cpp
+        highlight/EmbeddedHtmlHighlighter.cpp
+        highlight/highlight.cpp
+        highlight/NoopBackend.cpp
+    )
+
+    target_include_directories(highlight
+        PUBLIC
+            "${HIGHLIGHT_DIR}"
+    )
+
+    set_target_properties(highlight PROPERTIES
+        CXX_STANDARD 17
+        CXX_STANDARD_REQUIRED ON
+    )
+
+else()
+
+# ============================================================
 # Markdown lexer library
 # ============================================================
 
@@ -120,6 +204,8 @@ set_target_properties(highlight PROPERTIES
         "${HIGHLIGHT_DIR}"
 )
 
+endif() # WIN32
+
 
 
 # ============================================================
@@ -209,6 +295,15 @@ else()
     endif()
 endif()
 
+if(WIN32)
+    # GUI application: no console window next to the main window.
+    # qDebug() output stays in the code but is not shown anywhere
+    # unless a console is attached explicitly.
+    set_target_properties(md_view PROPERTIES
+        WIN32_EXECUTABLE ON
+    )
+endif()
+
 
 # ============================================================
 # Include directories
@@ -236,10 +331,17 @@ target_link_libraries(md_view
 )
 
 if(TARGET Qt${QT_VERSION_MAJOR}::Svg)
-    target_link_libraries(md_view
-        PRIVATE
-            Qt${QT_VERSION_MAJOR}::Svg
-    )
+    # Qt Svg is used only through the runtime image-format plugin
+    # (QPixmap::loadFromData(..., "svg")), so linking the module is
+    # not required. On Windows it is skipped: MinGW builds of Qt may
+    # export absolute paths to third-party libraries (e.g. a system
+    # zlib) that do not exist on other machines.
+    if(NOT WIN32)
+        target_link_libraries(md_view
+            PRIVATE
+                Qt${QT_VERSION_MAJOR}::Svg
+        )
+    endif()
 endif()
 
 
@@ -282,7 +384,12 @@ endif()
 #
 # The target has no OUTPUT, so CMake treats it as always out-of-date
 # and re-runs it on every `make` / `ninja` / `cmake --build`.
+#
+# Skipped on Windows: it re-runs CMake configure during the build,
+# which makes Ninja regenerate build.ninja in the middle of a build.
 # ============================================================
+
+if(NOT WIN32)
 
 add_custom_target(update_compile_commands ALL
     COMMAND ${CMAKE_COMMAND}
@@ -299,3 +406,5 @@ add_custom_target(update_compile_commands ALL
 # Запускать цель только после сборки md_view,
 # чтобы не было гонки за CMakeCache.txt с текущим прогоном сборки.
 add_dependencies(update_compile_commands md_view)
+
+endif() # NOT WIN32

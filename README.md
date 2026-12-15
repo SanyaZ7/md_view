@@ -78,6 +78,37 @@ cmake --build build -j"$(nproc)"
 
 Проект также можно открыть в Qt Creator, указав корневой файл `CMakeLists.txt`.
 
+### Сборка на Windows (MinGW-w64)
+
+На Windows три внутренние библиотеки собираются из тех же исходников
+средствами CMake: отдельные `make` и файлы `.so` не нужны.
+
+```powershell
+cmake -S . -B build-win64 -G Ninja `
+    -DCMAKE_BUILD_TYPE=Release `
+    -DCMAKE_PREFIX_PATH=C:/Qt/6.10.2/mingw_64
+cmake --build build-win64
+```
+
+`CMAKE_PREFIX_PATH` указывает на каталог установки Qt 6 для MinGW-w64.
+Исполняемый файл создаётся по адресу:
+
+```text
+build-win64/md_view.exe
+```
+
+Зависимости разворачиваются рядом с исполняемым файлом штатным
+средством Qt:
+
+```powershell
+<Qt>/bin/windeployqt.exe --release --no-translations build-win64/md_view.exe
+```
+
+Ограничения Windows-сборки: подсветка синтаксиса (tree-sitter) пока не
+включена, предпросмотр SVG и HTML в отдельном окне недоступен
+(Qt WebEngine не используется). Редактор, предпросмотр Markdown,
+SVG-изображения в предпросмотре и LaTeX-формулы работают.
+
 ## Запуск
 
 Из корня проекта приложение можно запустить скриптом:
