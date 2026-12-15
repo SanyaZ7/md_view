@@ -124,14 +124,22 @@ std::vector<Token> Lexer::run() {
             continue;
         }
 
+        /*
+         * Идентификатор. Байты UTF-8 (>= 0x80) считаются буквами,
+         * чтобы кириллица и другие не-ASCII символы работали
+         * в формулах (\text{скорость}).
+         */
         if (std::isalpha(
-                static_cast<unsigned char>(c))) {
+                static_cast<unsigned char>(c)) ||
+            static_cast<unsigned char>(c) >= 0x80) {
             const size_t begin = pos;
 
             while (pos < source.size() &&
-                   std::isalnum(
-                       static_cast<unsigned char>(
-                           source[pos]))) {
+                   (std::isalnum(
+                        static_cast<unsigned char>(
+                            source[pos])) ||
+                    static_cast<unsigned char>(
+                        source[pos]) >= 0x80)) {
                 ++pos;
             }
 
@@ -151,16 +159,37 @@ std::vector<Token> Lexer::run() {
             const size_t name_begin = pos;
 
             while (pos < source.size() &&
-                   (std::isalpha(
+                   (std::isalnum(
                         static_cast<unsigned char>(
                             source[pos])) ||
-                    std::isdigit(
-                        static_cast<unsigned char>(
-                            source[pos])))) {
+                    static_cast<unsigned char>(
+                        source[pos]) >= 0x80)) {
                 ++pos;
             }
 
             if (name_begin == pos) {
+                /*
+                 * Команды-пунктуация: \, \; \: \! (пробелы разной
+                 * ширины) и экранированные фигурные скобки \{ \}.
+                 * Имя такой команды — один символ.
+                 */
+                if (pos < source.size()) {
+                    const char symbol = source[pos];
+
+                    if (symbol == ',' || symbol == ';' ||
+                        symbol == ':' || symbol == '!' ||
+                        symbol == '{' || symbol == '}') {
+                        add(
+                            TokenKind::Command,
+                            std::string("\\") + symbol,
+                            begin
+                        );
+
+                        ++pos;
+                        continue;
+                    }
+                }
+
                 error(
                     begin,
                     "после '\\' ожидалось имя символа"
@@ -185,8 +214,7 @@ std::vector<Token> Lexer::run() {
              * \quad также пока не отображается отдельно.
              */
             if (name == "left" ||
-                name == "right" ||
-                name == "quad") {
+                name == "right") {
                 continue;
             }
 
