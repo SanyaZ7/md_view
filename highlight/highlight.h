@@ -34,7 +34,8 @@ enum class Language
     Rust,
     Zig,
     Xml,
-    Dtd
+    Dtd,
+    Python
 };
 
 /*
@@ -53,6 +54,7 @@ enum class Language
  *   "zig"                                -> Zig
  *   "xml", "svg", ...                    -> Xml
  *   "dtd"                                -> Dtd
+ *   "py"                                 -> Python
  *   всё остальное                        -> None
  */
 Language language_from_extension(const std::string& extension);

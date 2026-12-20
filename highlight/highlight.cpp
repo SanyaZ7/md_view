@@ -153,6 +153,10 @@ Language language_from_extension(const std::string& extension)
         return Language::Dtd;
     }
 
+    if (lowered == "py") {
+        return Language::Python;
+    }
+
     return Language::None;
 }
 
@@ -257,6 +261,12 @@ Language language_from_name(const std::string& name)
 
     if (word == "dtd") {
         return Language::Dtd;
+    }
+
+    if (word == "python" ||
+        word == "py" ||
+        word == "python3") {
+        return Language::Python;
     }
 
     return Language::None;

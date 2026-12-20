@@ -33,6 +33,7 @@ extern "C" const TSLanguage* tree_sitter_rust(void);
 extern "C" const TSLanguage* tree_sitter_zig(void);
 extern "C" const TSLanguage* tree_sitter_xml(void);
 extern "C" const TSLanguage* tree_sitter_dtd(void);
+extern "C" const TSLanguage* tree_sitter_python(void);
 
 namespace highlight
 {
@@ -137,6 +138,11 @@ std::string xml_query_text()
 std::string dtd_query_text()
 {
     return embedded_query(highlight_dtd_query, highlight_dtd_query_len);
+}
+
+std::string python_query_text()
+{
+    return embedded_query(highlight_python_query, highlight_python_query_len);
 }
 
 struct Capture
@@ -693,8 +699,12 @@ std::unique_ptr<Highlighter> make_tree_sitter_highlighter(Language language)
                 tree_sitter_dtd(),
                 dtd_query_text());
 
+        case Language::Python:
+            return std::make_unique<TreeSitterHighlighter>(
+                tree_sitter_python(),
+                python_query_text());
+
         case Language::None:
-        default:
             return nullptr;
     }
 }

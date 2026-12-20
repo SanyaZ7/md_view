@@ -53,6 +53,9 @@ const char* language_name(highlight::Language language)
         case highlight::Language::Dtd:
             return "DTD";
 
+        case highlight::Language::Python:
+            return "Python";
+
         case highlight::Language::None:
         default:
             return "нет";

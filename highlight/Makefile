@@ -74,6 +74,7 @@ TS_JS_DIR     := $(TS_ROOT)/tree-sitter-js
 TS_JSON_DIR   := $(TS_ROOT)/tree-sitter-json
 TS_RUST_DIR   := $(TS_ROOT)/tree-sitter-rust
 TS_ZIG_DIR    := $(TS_ROOT)/tree-sitter-zig
+TS_PY_DIR    := $(TS_ROOT)/tree-sitter-python
 
 # tree-sitter-xml — сдвоенный: отдельные грамматики xml и dtd.
 TS_XML_DIR    := $(TS_ROOT)/tree-sitter-xml/xml
@@ -119,7 +120,6 @@ TS_LOCAL_LIBS_OK := $(wildcard $(TS_CORE_DIR)/libtree-sitter.a) \
                     $(wildcard $(TS_C_DIR)/libtree-sitter-c.a) \
                     $(wildcard $(TS_CPP_DIR)/libtree-sitter-cpp.a) \
                     $(wildcard $(TS_BASH_DIR)/libtree-sitter-bash.a) \
-                    $(wildcard $(TS_CMAKE_DIR)/libtree-sitter-cmake.a) \
                     $(wildcard $(TS_MAKE_DIR)/libtree-sitter-make.a) \
                     $(wildcard $(TS_CSS_DIR)/libtree-sitter-css.a) \
                     $(wildcard $(TS_GLSL_DIR)/libtree-sitter-glsl.a) \
@@ -129,7 +129,8 @@ TS_LOCAL_LIBS_OK := $(wildcard $(TS_CORE_DIR)/libtree-sitter.a) \
                     $(wildcard $(TS_RUST_DIR)/libtree-sitter-rust.a) \
                     $(wildcard $(TS_ZIG_DIR)/libtree-sitter-md_view.a) \
                     $(wildcard $(TS_XML_DIR)/libtree-sitter-xml.a) \
-                    $(wildcard $(TS_DTD_DIR)/libtree-sitter-dtd.a)
+                    $(wildcard $(TS_DTD_DIR)/libtree-sitter-dtd.a) \
+                    $(wildcard $(TS_PY_DIR)/libtree-sitter-python.a)
 TS_LOCAL_QUERIES_OK := $(wildcard $(TS_C_DIR)/queries/highlights.scm) \
                        $(wildcard $(TS_CPP_DIR)/queries/highlights.scm) \
                        $(wildcard $(TS_BASH_DIR)/queries/highlights.scm) \
@@ -166,6 +167,7 @@ TS_RUST_QUERY := $(TS_RUST_DIR)/queries/highlights.scm
 TS_ZIG_QUERY  := $(TS_ZIG_DIR)/queries/highlights.scm
 TS_XML_QUERY  := $(TS_XML_Q_DIR)/xml/highlights.scm
 TS_DTD_QUERY  := $(TS_XML_Q_DIR)/dtd/highlights.scm
+TS_PY_QUERY   := $(TS_PY_DIR)/queries/highlights.scm
 
 TS_USE_SYSTEM :=
 TS_USE_LOCAL  :=
@@ -197,6 +199,7 @@ ifeq ($(TS_USE_LOCAL),yes)
 	$(TS_ZIG_DIR)/libtree-sitter-md_view.a \
 	$(TS_XML_DIR)/libtree-sitter-xml.a \
 	$(TS_DTD_DIR)/libtree-sitter-dtd.a \
+	$(TS_PY_DIR)/libtree-sitter-python.a \
 	-Wl,--no-whole-archive
 else ifeq ($(TS_PC_OK),yes)
   TS_USE_SYSTEM := yes
@@ -294,7 +297,7 @@ TS_QUERIES := \
 	$(TS_CMAKE_QUERY) $(TS_MAKE_QUERY) \
 	$(TS_CSS_QUERY) $(TS_GLSL_QUERY) $(TS_HTML_QUERY) \
 	$(TS_JS_QUERY) $(TS_JSON_QUERY) $(TS_RUST_QUERY) \
-	$(TS_ZIG_QUERY) $(TS_XML_QUERY) $(TS_DTD_QUERY)
+	$(TS_ZIG_QUERY) $(TS_XML_QUERY) $(TS_DTD_QUERY) $(TS_PY_QUERY)
 
 obj/queries_data.h: $(TS_QUERIES) | obj
 	@echo "Генерация obj/queries_data.h из highlights.scm"
@@ -314,8 +317,9 @@ obj/queries_data.h: $(TS_QUERIES) | obj
 		xxd -i -n highlight_json_query < "$(TS_JSON_QUERY)"; \
 		xxd -i -n highlight_rust_query < "$(TS_RUST_QUERY)"; \
 		xxd -i -n highlight_zig_query < "$(TS_ZIG_QUERY)"; \
-		xxd -i -n highlight_xml_query < "$(TS_XML_QUERY)"; \
-		xxd -i -n highlight_dtd_query < "$(TS_DTD_QUERY)"; \
+		xxd -i -n highlight_xml_query < "$(TS_XML_Q_DIR)/xml/highlights.scm"; \
+		xxd -i -n highlight_dtd_query < "$(TS_XML_Q_DIR)/dtd/highlights.scm"; \
+		xxd -i -n highlight_python_query < "$(TS_PY_QUERY)"; \
 		echo; \
 		echo "#endif"; \
 	} > $@
