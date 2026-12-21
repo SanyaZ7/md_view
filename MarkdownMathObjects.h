@@ -137,6 +137,37 @@ private:
 };
 
 /*
+ * Inline-объект \overline{...}: рисует черту по всей ширине
+ * аргумента, не смещая его базовую линию.
+ */
+class OverlineObject : public QObject, public QTextObjectInterface
+{
+    Q_OBJECT
+    Q_INTERFACES(QTextObjectInterface)
+
+public:
+    static OverlineObject* instance();
+
+    QSizeF intrinsicSize(
+        QTextDocument* document,
+        int posInDocument,
+        const QTextFormat& format) override;
+
+    void drawObject(
+        QPainter* painter,
+        const QRectF& rect,
+        QTextDocument* document,
+        int posInDocument,
+        const QTextFormat& format) override;
+
+private:
+    OverlineObject();
+
+    static const int kOverlineGap = 2;
+    static const int kRightPad = 2;
+};
+
+/*
  * Inline-объект оператора на математической оси (=, +, −).
  * Рисует символ с точным вертикальным смещением к середине
  * x-height (math axis), поскольку Qt HTML не поддерживает

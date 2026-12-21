@@ -65,9 +65,22 @@ static const QChar kHatEnd(QChar(0xE021));
 static const QChar kOpBegin(QChar(0xE040));
 static const QChar kOpEnd(QChar(0xE041));
 
+/*
+ * Маркеры \overline:
+ *   U+E050 <аргумент> U+E051
+ */
+static const QChar kOverlineBegin(QChar(0xE050));
+static const QChar kOverlineEnd(QChar(0xE051));
+
 static const int kSqrtObjectType = QTextFormat::UserObject + 2;
 static const int kHatObjectType = QTextFormat::UserObject + 3;
 static const int kOpObjectType = QTextFormat::UserObject + 5;
+/*
+ * UserObject + 4 занят MarkdownSvgObject. Регистрация SVG-обработчика
+ * идёт после math-обработчиков и перекрыла бы тип + 4, поэтому
+ * \overline использует следующий свободный тип.
+ */
+static const int kOverlineObjectType = QTextFormat::UserObject + 6;
 
 /*
  * True, если часть дроби (числитель/знаменатель) сама содержит
@@ -279,6 +292,8 @@ FractionObject::FractionObject() = default;
 SqrtObject::SqrtObject() = default;
 
 HatObject::HatObject() = default;
+
+OverlineObject::OverlineObject() = default;
 
 OperatorObject::OperatorObject() = default;
 
@@ -845,6 +860,108 @@ void HatObject::drawObject(
 }
 
 /*
+ * Inline-объект \overline{...}: черта по всей ширине аргумента.
+ * Геометрия повторяет \hat: базовая линия аргумента садится на
+ * rect.bottom(), поэтому аргумент не всплывает относительно текста.
+ */
+OverlineObject* OverlineObject::instance()
+{
+    static OverlineObject object;
+    return &object;
+}
+
+QSizeF OverlineObject::intrinsicSize(
+    QTextDocument* document,
+    int,
+    const QTextFormat& format)
+{
+    const QString html =
+        format.property(kMathContentProperty).toString();
+
+    const QSizeF content = measureMathPart(
+        html,
+        format,
+        document);
+
+    const qreal ascent =
+        measureMathPartAscent(html, format, document);
+
+    const qreal width =
+        qMax(content.width(), static_cast<qreal>(1.0)) + kRightPad;
+
+    // Над базовой линией: ascent аргумента + зазор + толщина черты.
+    const qreal height =
+        ascent + kOverlineGap + 1.0;
+
+    return QSizeF(width, height);
+}
+
+void OverlineObject::drawObject(
+    QPainter* painter,
+    const QRectF& rect,
+    QTextDocument* document,
+    int,
+    const QTextFormat& format)
+{
+    const QString content_html =
+        format.property(kMathContentProperty).toString();
+
+    QFont base_font = format.toCharFormat().font();
+
+    if (base_font.pointSizeF() <= 0.0 &&
+        base_font.pixelSize() <= 0 &&
+        document) {
+        base_font = document->defaultFont();
+    }
+
+    std::unique_ptr<QTextDocument> content_document(
+        FractionObject::makePartDocument(
+            content_html,
+            base_font));
+
+    content_document->setTextWidth(-1.0);
+
+    const QSizeF content =
+        content_document->documentLayout()->documentSize();
+
+    const qreal ascent =
+        mathDocumentAscent(content_document.get(), content.height());
+
+    const qreal baseline_y = rect.bottom();
+    const qreal content_top_y = baseline_y - ascent;
+
+    // Черта привязана к cap height аргумента, а не к ascent шрифта:
+    // иначе она висит заметно выше заглавных букв.
+    const QFontMetricsF fm(base_font);
+    const qreal line_y =
+        baseline_y - fm.capHeight() - kOverlineGap;
+
+    painter->save();
+
+    // Аргумент.
+    painter->save();
+    painter->translate(rect.left(), content_top_y);
+    FractionObject::paintDocument(
+        painter,
+        content_document.get());
+    painter->restore();
+
+    // Черта по всей ширине аргумента.
+    painter->setRenderHint(QPainter::Antialiasing, true);
+    painter->setPen(
+        QPen(painter->pen().color(), 1.2));
+
+    painter->drawLine(
+        QLineF(
+            rect.left(),
+            line_y,
+            rect.left() + content.width(),
+            line_y));
+
+    painter->restore();
+}
+
+/*
  * Inline-объект оператора на математической оси (=, +, −).
  *
  * rect.bottom() у inline-объекта — базовая линия строки. Контур
@@ -951,6 +1068,10 @@ namespace MarkdownMathObjects
         document->documentLayout()->registerHandler(
             kOpObjectType,
             OperatorObject::instance());
+
+        document->documentLayout()->registerHandler(
+            kOverlineObjectType,
+            OverlineObject::instance());
     }
 
     void installObjects(QTextDocument* document)
@@ -969,7 +1090,8 @@ namespace MarkdownMathObjects
             FracType = 0,
             SqrtType = 1,
             HatType = 2,
-            OpType = 3
+            OpType = 3,
+            OverlineType = 4
         };
 
         struct MathNode {
@@ -994,13 +1116,15 @@ namespace MarkdownMathObjects
                 symbol == kFracBegin ||
                 symbol == kSqrtBegin ||
                 symbol == kHatBegin ||
-                symbol == kOpBegin;
+                symbol == kOpBegin ||
+                symbol == kOverlineBegin;
 
             const bool is_close =
                 symbol == kFracEnd ||
                 symbol == kSqrtEnd ||
                 symbol == kHatEnd ||
-                symbol == kOpEnd;
+                symbol == kOpEnd ||
+                symbol == kOverlineEnd;
 
             if (is_open) {
                 if (depth == 0) {
@@ -1013,7 +1137,9 @@ namespace MarkdownMathObjects
                                    ? SqrtType
                                    : (symbol == kHatBegin
                                           ? HatType
-                                          : OpType));
+                                          : (symbol == kOverlineBegin
+                                                 ? OverlineType
+                                                 : OpType)));
                     frac_depth = 0;
                 }
 
@@ -1122,6 +1248,17 @@ namespace MarkdownMathObjects
                         node.end - 1);
 
                 object_format.setObjectType(kHatObjectType);
+                object_format.setProperty(
+                    kMathContentProperty,
+                    argument);
+            } else if (node.type == OverlineType) {
+                const QString argument =
+                    extractHtmlFragment(
+                        document,
+                        node.begin + 1,
+                        node.end - 1);
+
+                object_format.setObjectType(kOverlineObjectType);
                 object_format.setProperty(
                     kMathContentProperty,
                     argument);

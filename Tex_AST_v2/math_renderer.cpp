@@ -1101,12 +1101,25 @@ if (name == "mathbf") {
                 }
 
                 /*
-                 * Акценты: \vec{v}, \bar{x}, \overline{x}, \tilde{x},
+                 * \overline{...} передаётся внешнему слою как маркерная
+                 * последовательность PUA (U+E050..U+E051). Внешний слой
+                 * рисует черту по всей ширине аргумента inline-объектом.
+                 * Комбинируемый U+0305 не подходит: он ставится только
+                 * над последним символом.
+                 */
+                if (name == "overline") {
+                    return encode_pua_marker(0xE050) +
+                           argument +
+                           encode_pua_marker(0xE051);
+                }
+
+                /*
+                 * Акценты: \vec{v}, \bar{x}, \tilde{x},
                  * \underline{x}. Знак добавляется комбинируемым
                  * символом сразу после аргумента.
                  */
                 if (name == "vec" || name == "bar" ||
-                    name == "overline" || name == "underline" ||
+                    name == "underline" ||
                     name == "tilde" || name == "widehat") {
                     return std::string("<i>") +
                            plain_letters(argument) +

@@ -1,54 +1,43 @@
 #include "math_parser.h"
 
-namespace math_ast {
+namespace math_ast
+{
 
 Parser::Parser(
     const std::vector<Token>& tokens
 )
     : tokens(tokens)
-{
-}
+{}
 
 const Token& Parser::peek() const
-{
-    return tokens[current];
-}
+{   return tokens[current]; }
 
 bool Parser::check(TokenKind kind) const
-{
-    return peek().kind == kind;
-}
+{   return peek().kind == kind; }
 
 bool Parser::accept(TokenKind kind)
-{
-    if (!check(kind)) {
-        return false;
-    }
+{   if (!check(kind))
+    {   return false; }
 
     ++current;
-    return true;
-}
+    return true; }
 
 void Parser::error(
     const std::string& message
 )
-{
-    errors.push_back(
+{   errors.push_back(
         "Синтаксическая ошибка в позиции " +
         std::to_string(peek().position) +
         ": " +
         message
-    );
-}
+    ); }
 
 bool Parser::expect(
     TokenKind kind,
     const std::string& message
 )
-{
-    if (accept(kind)) {
-        return true;
-    }
+{   if (accept(kind))
+    {   return true; }
 
     error(
         message +
@@ -56,8 +45,7 @@ bool Parser::expect(
         token_name(peek().kind)
     );
 
-    return false;
-}
+    return false; }
 
 /*
  * relation:
@@ -69,48 +57,41 @@ bool Parser::expect(
  * частей одной формулы.
  */
 AstNodePtr Parser::parse_relation()
-{
-    AstNodePtr result =
+{   AstNodePtr result =
         parse_addition();
 
-    if (!result) {
-        return nullptr;
-    }
+    if (!result)
+    {   return nullptr; }
 
-    while (accept(TokenKind::Equal)) {
-        AstNodePtr right =
+    while (accept(TokenKind::Equal))
+    {   AstNodePtr right =
             parse_addition();
 
-        if (!right) {
-            return nullptr;
-        }
+        if (!right)
+        {   return nullptr; }
 
         result =
             std::make_unique<BinaryOperation>(
                 "=",
                 std::move(result),
                 std::move(right)
-            );
-    }
+            ); }
 
-    while (accept(TokenKind::Comma)) {
-        AstNodePtr right =
+    while (accept(TokenKind::Comma))
+    {   AstNodePtr right =
             parse_relation();
 
-        if (!right) {
-            return nullptr;
-        }
+        if (!right)
+        {   return nullptr; }
 
         result =
             std::make_unique<BinaryOperation>(
                 ",",
                 std::move(result),
                 std::move(right)
-            );
-    }
+            ); }
 
-    return result;
-}
+    return result; }
 
 /*
  * addition:
@@ -119,17 +100,15 @@ AstNodePtr Parser::parse_relation()
  *   a - b
  */
 AstNodePtr Parser::parse_addition()
-{
-    AstNodePtr result =
+{   AstNodePtr result =
         parse_multiplication();
 
-    if (!result) {
-        return nullptr;
-    }
+    if (!result)
+    {   return nullptr; }
 
     while (check(TokenKind::Plus) ||
-           check(TokenKind::Minus)) {
-        const std::string operation =
+            check(TokenKind::Minus))
+    {   const std::string operation =
             peek().text;
 
         ++current;
@@ -137,20 +116,17 @@ AstNodePtr Parser::parse_addition()
         AstNodePtr right =
             parse_multiplication();
 
-        if (!right) {
-            return nullptr;
-        }
+        if (!right)
+        {   return nullptr; }
 
         result =
             std::make_unique<BinaryOperation>(
                 operation,
                 std::move(result),
                 std::move(right)
-            );
-    }
+            ); }
 
-    return result;
-}
+    return result; }
 
 /*
  * multiplication:
@@ -162,24 +138,22 @@ AstNodePtr Parser::parse_addition()
  *   V(\mathbf{r})
  */
 AstNodePtr Parser::parse_multiplication()
-{
-    AstNodePtr result =
+{   AstNodePtr result =
         parse_unary();
 
-    if (!result) {
-        return nullptr;
-    }
+    if (!result)
+    {   return nullptr; }
 
-    while (true) {
-        /*
+    while (true)
+    {   /*
          * Явное умножение или обычное деление.
          *
          * Важно: "/" остаётся операцией "/".
          * Только \frac создаёт операцию "frac".
          */
         if (check(TokenKind::Star) ||
-            check(TokenKind::Slash)) {
-            const std::string operation =
+                check(TokenKind::Slash))
+        {   const std::string operation =
                 peek().text;
 
             ++current;
@@ -187,9 +161,8 @@ AstNodePtr Parser::parse_multiplication()
             AstNodePtr right =
                 parse_unary();
 
-            if (!right) {
-                return nullptr;
-            }
+            if (!right)
+            {   return nullptr; }
 
             result =
                 std::make_unique<BinaryOperation>(
@@ -198,8 +171,7 @@ AstNodePtr Parser::parse_multiplication()
                     std::move(right)
                 );
 
-            continue;
-        }
+            continue; }
 
         /*
          * Неявное умножение.
@@ -214,86 +186,77 @@ AstNodePtr Parser::parse_multiplication()
             check(TokenKind::LBracket) ||
             (check(TokenKind::Pipe) && !in_pipe_);
 
-        if (!starts_implicit_factor) {
-            break;
-        }
+        if (!starts_implicit_factor)
+        {   break; }
 
         AstNodePtr right =
             parse_unary();
 
-        if (!right) {
-            return nullptr;
-        }
+        if (!right)
+        {   return nullptr; }
 
         result =
             std::make_unique<BinaryOperation>(
                 "*",
                 std::move(result),
                 std::move(right)
-            );
-    }
+            ); }
 
-    return result;
-}
+    return result; }
 
 /*
  * Разбор одного атома.
  */
 AstNodePtr Parser::parse_atom()
-{
-    /*
+{   /*
      * Число.
      */
-    if (check(TokenKind::Number)) {
-        const std::string value =
+    if (check(TokenKind::Number))
+    {   const std::string value =
             peek().text;
 
         ++current;
 
         return std::make_unique<Number>(
-            value
-        );
-    }
+                   value
+               ); }
 
     /*
      * Обычный идентификатор.
      */
-    if (check(TokenKind::Identifier)) {
-        const std::string name =
+    if (check(TokenKind::Identifier))
+    {   const std::string name =
             peek().text;
 
         ++current;
 
         return std::make_unique<Identifier>(
-            name
-        );
-    }
+                   name
+               ); }
 
     /*
      * Греческий или специальный символ,
      * который lexer классифицировал как Greek.
      */
-    if (check(TokenKind::Greek)) {
-        std::string name =
+    if (check(TokenKind::Greek))
+    {   std::string name =
             peek().text;
 
         ++current;
 
         if (!name.empty() &&
-            name.front() == '\\') {
-            name.erase(0, 1);
-        }
+                name.front() == '\\')
+        {   name.erase(0, 1); }
 
         return std::make_unique<GreekSymbol>(
-            name
-        );
-    }
+                   name
+               ); }
 
     /*
      * Команда LaTeX.
      */
-    if (check(TokenKind::Command)) {
-        std::string name =
+    if (check(TokenKind::Command))
+    {   std::string name =
             peek().text;
 
         ++current;
@@ -303,9 +266,8 @@ AstNodePtr Parser::parse_atom()
          * В AST имя храним без обратного слеша.
          */
         if (!name.empty() &&
-            name.front() == '\\') {
-            name.erase(0, 1);
-        }
+                name.front() == '\\')
+        {   name.erase(0, 1); }
 
         /*
          * \frac имеет два аргумента:
@@ -316,59 +278,52 @@ AstNodePtr Parser::parse_atom()
          * Благодаря этому обычное a / b и \frac{a}{b}
          * рендерятся по-разному.
          */
-        if (name == "frac") {
-            if (!expect(
-                    TokenKind::LBrace,
-                    "после команды \\frac "
-                    "ожидался открывающий аргумент"
-                )) {
-                return nullptr;
-            }
+        if (name == "frac")
+        {   if (!expect(
+                        TokenKind::LBrace,
+                        "после команды \\frac "
+                        "ожидался открывающий аргумент"
+                    ))
+            {   return nullptr; }
 
             AstNodePtr numerator =
                 parse_relation();
 
-            if (!numerator) {
-                return nullptr;
-            }
+            if (!numerator)
+            {   return nullptr; }
 
             if (!expect(
-                    TokenKind::RBrace,
-                    "ожидалась закрывающая скобка "
-                    "числителя"
-                )) {
-                return nullptr;
-            }
+                        TokenKind::RBrace,
+                        "ожидалась закрывающая скобка "
+                        "числителя"
+                    ))
+            {   return nullptr; }
 
             if (!expect(
-                    TokenKind::LBrace,
-                    "после числителя \\frac "
-                    "ожидался знаменатель"
-                )) {
-                return nullptr;
-            }
+                        TokenKind::LBrace,
+                        "после числителя \\frac "
+                        "ожидался знаменатель"
+                    ))
+            {   return nullptr; }
 
             AstNodePtr denominator =
                 parse_relation();
 
-            if (!denominator) {
-                return nullptr;
-            }
+            if (!denominator)
+            {   return nullptr; }
 
             if (!expect(
-                    TokenKind::RBrace,
-                    "ожидалась закрывающая скобка "
-                    "знаменателя"
-                )) {
-                return nullptr;
-            }
+                        TokenKind::RBrace,
+                        "ожидалась закрывающая скобка "
+                        "знаменателя"
+                    ))
+            {   return nullptr; }
 
             return std::make_unique<BinaryOperation>(
-                "frac",
-                std::move(numerator),
-                std::move(denominator)
-            );
-        }
+                       "frac",
+                       std::move(numerator),
+                       std::move(denominator)
+                   ); }
 
         /*
          * Команды с одним аргументом:
@@ -379,51 +334,47 @@ AstNodePtr Parser::parse_atom()
          *   \mathcal{L}
          */
         if (name == "hat" ||
-            name == "mathbf" ||
-            name == "sqrt" ||
-            name == "mathcal" ||
-            name == "text" ||
-            name == "mbox" ||
-            name == "textrm" ||
-            name == "mathrm" ||
-            name == "operatorname" ||
-            name == "mathbb" ||
-            name == "vec" ||
-            name == "bar" ||
-            name == "overline" ||
-            name == "underline" ||
-            name == "tilde" ||
-            name == "widehat") {
-            if (!expect(
-                    TokenKind::LBrace,
-                    "после команды \\" +
-                    name +
-                    " ожидался открывающий аргумент"
-                )) {
-                return nullptr;
-            }
+                name == "mathbf" ||
+                name == "sqrt" ||
+                name == "mathcal" ||
+                name == "text" ||
+                name == "mbox" ||
+                name == "textrm" ||
+                name == "mathrm" ||
+                name == "operatorname" ||
+                name == "mathbb" ||
+                name == "vec" ||
+                name == "bar" ||
+                name == "overline" ||
+                name == "underline" ||
+                name == "tilde" ||
+                name == "widehat")
+        {   if (!expect(
+                        TokenKind::LBrace,
+                        "после команды \\" +
+                        name +
+                        " ожидался открывающий аргумент"
+                    ))
+            {   return nullptr; }
 
             AstNodePtr argument =
                 parse_relation();
 
-            if (!argument) {
-                return nullptr;
-            }
+            if (!argument)
+            {   return nullptr; }
 
             if (!expect(
-                    TokenKind::RBrace,
-                    "ожидалась закрывающая скобка "
-                    "аргумента команды \\" +
-                    name
-                )) {
-                return nullptr;
-            }
+                        TokenKind::RBrace,
+                        "ожидалась закрывающая скобка "
+                        "аргумента команды \\" +
+                        name
+                    ))
+            {   return nullptr; }
 
             return std::make_unique<CommandWithArgument>(
-                name,
-                std::move(argument)
-            );
-        }
+                       name,
+                       std::move(argument)
+                   ); }
 
         /*
          * Если неизвестная команда имеет аргумент в фигурных
@@ -435,29 +386,26 @@ AstNodePtr Parser::parse_atom()
          *
          * не превращается просто в x.
          */
-        if (check(TokenKind::LBrace)) {
-            ++current;
+        if (check(TokenKind::LBrace))
+        {   ++current;
 
             AstNodePtr argument =
                 parse_relation();
 
-            if (!argument) {
-                return nullptr;
-            }
+            if (!argument)
+            {   return nullptr; }
 
             if (!expect(
-                    TokenKind::RBrace,
-                    "ожидалась закрывающая фигурная "
-                    "скобка аргумента команды"
-                )) {
-                return nullptr;
-            }
+                        TokenKind::RBrace,
+                        "ожидалась закрывающая фигурная "
+                        "скобка аргумента команды"
+                    ))
+            {   return nullptr; }
 
             return std::make_unique<CommandWithArgument>(
-                name,
-                std::move(argument)
-            );
-        }
+                       name,
+                       std::move(argument)
+                   ); }
 
         /*
          * Команда без аргумента.
@@ -473,17 +421,16 @@ AstNodePtr Parser::parse_atom()
          *   \nabla
          */
         return std::make_unique<CommandNode>(
-            name
-        );
-    }
+                   name
+               ); }
 
     /*
      * Круглые скобки.
      *
      * Содержимое скобок разбирается как выражение.
      */
-    if (accept(TokenKind::LParen)) {
-        /*
+    if (accept(TokenKind::LParen))
+    {   /*
          * Пустые скобки "( )" раньше давали Number("1")
          * без обёртки. Сохраняем это поведение, иначе
          * вывелось бы "(1)".
@@ -493,24 +440,20 @@ AstNodePtr Parser::parse_atom()
         AstNodePtr result =
             parse_argument_list();
 
-        if (!result) {
-            return nullptr;
-        }
+        if (!result)
+        {   return nullptr; }
 
         if (!expect(
-                TokenKind::RParen,
-                "ожидалась закрывающая круглая скобка"
-            )) {
-            return nullptr;
-        }
+                    TokenKind::RParen,
+                    "ожидалась закрывающая круглая скобка"
+                ))
+        {   return nullptr; }
 
-        if (is_empty) {
-            return result;
-        }
+        if (is_empty)
+        {   return result; }
 
         return std::make_unique<Group>(
-            std::move(result), "(", ")");
-    }
+                   std::move(result), "(", ")"); }
 
     /*
      * Квадратные скобки.
@@ -524,32 +467,29 @@ AstNodePtr Parser::parse_atom()
      *
      *   [ x ]
      */
-    if (accept(TokenKind::LBracket)) {
-        AstNodePtr result =
+    if (accept(TokenKind::LBracket))
+    {   AstNodePtr result =
             parse_relation();
 
-        if (!result) {
-            return nullptr;
-        }
+        if (!result)
+        {   return nullptr; }
 
         if (!expect(
-                TokenKind::RBracket,
-                "ожидалась закрывающая квадратная скобка"
-            )) {
-            return nullptr;
-        }
+                    TokenKind::RBracket,
+                    "ожидалась закрывающая квадратная скобка"
+                ))
+        {   return nullptr; }
 
         return std::make_unique<Group>(
-            std::move(result), "[", "]");
-    }
+                   std::move(result), "[", "]"); }
 
     /*
      * Модуль:
      *
      *   |\psi|^2
      */
-    if (accept(TokenKind::Pipe)) {
-        const bool previous_in_pipe =
+    if (accept(TokenKind::Pipe))
+    {   const bool previous_in_pipe =
             in_pipe_;
 
         in_pipe_ = true;
@@ -557,19 +497,17 @@ AstNodePtr Parser::parse_atom()
         AstNodePtr result =
             parse_relation();
 
-        if (!result) {
-            in_pipe_ = previous_in_pipe;
-            return nullptr;
-        }
+        if (!result)
+        {   in_pipe_ = previous_in_pipe;
+            return nullptr; }
 
         if (!expect(
-                TokenKind::Pipe,
-                "ожидалась закрывающая "
-                "вертикальная черта модуля"
-            )) {
-            in_pipe_ = previous_in_pipe;
-            return nullptr;
-        }
+                    TokenKind::Pipe,
+                    "ожидалась закрывающая "
+                    "вертикальная черта модуля"
+                ))
+        {   in_pipe_ = previous_in_pipe;
+            return nullptr; }
 
         in_pipe_ = previous_in_pipe;
 
@@ -578,11 +516,10 @@ AstNodePtr Parser::parse_atom()
          * рендерится обычным образом, а не как исходный текст.
          */
         return std::make_unique<Group>(
-            std::move(result),
-            "|",
-            "|"
-        );
-    }
+                   std::move(result),
+                   "|",
+                   "|"
+               ); }
 
     /*
      * Фигурная группа:
@@ -591,31 +528,27 @@ AstNodePtr Parser::parse_atom()
      *
      * или аргумент, если он дошёл сюда напрямую.
      */
-    if (accept(TokenKind::LBrace)) {
-        AstNodePtr result =
+    if (accept(TokenKind::LBrace))
+    {   AstNodePtr result =
             parse_relation();
 
-        if (!result) {
-            return nullptr;
-        }
+        if (!result)
+        {   return nullptr; }
 
         if (!expect(
-                TokenKind::RBrace,
-                "ожидалась закрывающая фигурная скобка"
-            )) {
-            return nullptr;
-        }
+                    TokenKind::RBrace,
+                    "ожидалась закрывающая фигурная скобка"
+                ))
+        {   return nullptr; }
 
-        return result;
-    }
+        return result; }
 
     error(
         "ожидалось число, имя, греческий символ, "
         "команда LaTeX или скобочная группа"
     );
 
-    return nullptr;
-}
+    return nullptr; }
 
 /*
  * Унарные операции:
@@ -624,10 +557,9 @@ AstNodePtr Parser::parse_atom()
  *   +x
  */
 AstNodePtr Parser::parse_unary()
-{
-    if (check(TokenKind::Plus) ||
-        check(TokenKind::Minus)) {
-        const char operation =
+{   if (check(TokenKind::Plus) ||
+            check(TokenKind::Minus))
+    {   const char operation =
             peek().text[0];
 
         ++current;
@@ -635,18 +567,15 @@ AstNodePtr Parser::parse_unary()
         AstNodePtr operand =
             parse_unary();
 
-        if (!operand) {
-            return nullptr;
-        }
+        if (!operand)
+        {   return nullptr; }
 
         return std::make_unique<UnaryOperation>(
-            operation,
-            std::move(operand)
-        );
-    }
+                   operation,
+                   std::move(operand)
+               ); }
 
-    return parse_postfix();
-}
+    return parse_postfix(); }
 
 /*
  * Степени и индексы:
@@ -656,17 +585,15 @@ AstNodePtr Parser::parse_unary()
  *   x_{ij}
  */
 AstNodePtr Parser::parse_postfix()
-{
-    AstNodePtr result =
+{   AstNodePtr result =
         parse_atom();
 
-    if (!result) {
-        return nullptr;
-    }
+    if (!result)
+    {   return nullptr; }
 
     while (check(TokenKind::Caret) ||
-           check(TokenKind::Underscore)) {
-        const TokenKind operation =
+            check(TokenKind::Underscore))
+    {   const TokenKind operation =
             peek().kind;
 
         ++current;
@@ -674,27 +601,23 @@ AstNodePtr Parser::parse_postfix()
         AstNodePtr script =
             parse_script();
 
-        if (!script) {
-            return nullptr;
-        }
+        if (!script)
+        {   return nullptr; }
 
-        if (operation == TokenKind::Caret) {
-            result =
+        if (operation == TokenKind::Caret)
+        {   result =
                 std::make_unique<Power>(
                     std::move(result),
                     std::move(script)
-                );
-        } else {
-            result =
+                ); }
+        else
+        {   result =
                 std::make_unique<Subscript>(
                     std::move(result),
                     std::move(script)
-                );
-        }
-    }
+                ); } }
 
-    return result;
-}
+    return result; }
 
 /*
  * Аргумент степени или индекса.
@@ -703,28 +626,23 @@ AstNodePtr Parser::parse_postfix()
  *   x^{2+1}
  */
 AstNodePtr Parser::parse_script()
-{
-    if (accept(TokenKind::LBrace)) {
-        AstNodePtr result =
+{   if (accept(TokenKind::LBrace))
+    {   AstNodePtr result =
             parse_relation();
 
-        if (!result) {
-            return nullptr;
-        }
+        if (!result)
+        {   return nullptr; }
 
         if (!expect(
-                TokenKind::RBrace,
-                "ожидалась закрывающая скобка "
-                "аргумента степени или индекса"
-            )) {
-            return nullptr;
-        }
+                    TokenKind::RBrace,
+                    "ожидалась закрывающая скобка "
+                    "аргумента степени или индекса"
+                ))
+        {   return nullptr; }
 
-        return result;
-    }
+        return result; }
 
-    return parse_atom();
-}
+    return parse_atom(); }
 
 /*
  * Содержимое круглых скобок.
@@ -738,42 +656,37 @@ AstNodePtr Parser::parse_script()
  * неявным умножением.
  */
 AstNodePtr Parser::parse_argument_list()
-{
-    AstNodePtr result;
+{   AstNodePtr result;
 
     while (!check(TokenKind::RParen) &&
-           !check(TokenKind::End)) {
-        AstNodePtr argument =
+            !check(TokenKind::End))
+    {   AstNodePtr argument =
             parse_relation();
 
-        if (!argument) {
-            return nullptr;
-        }
+        if (!argument)
+        {   return nullptr; }
 
-        if (!result) {
-            result =
-                std::move(argument);
-        } else {
-            result =
+        if (!result)
+        {   result =
+                std::move(argument); }
+        else
+        {   result =
                 std::make_unique<BinaryOperation>(
                     "*",
                     std::move(result),
                     std::move(argument)
-                );
-        }
+                ); }
 
         /*
          * Запятая обычно уже обрабатывается внутри
          * parse_relation(). Если она всё ещё осталась,
          * пропускаем её здесь.
          */
-        if (accept(TokenKind::Comma)) {
-            continue;
-        }
+        if (accept(TokenKind::Comma))
+        {   continue; }
 
-        if (check(TokenKind::RParen)) {
-            break;
-        }
+        if (check(TokenKind::RParen))
+        {   break; }
 
         /*
          * Если после аргумента встретился другой токен,
@@ -783,69 +696,58 @@ AstNodePtr Parser::parse_argument_list()
          */
     }
 
-    if (!result) {
-        /*
+    if (!result)
+    {   /*
          * Пустые круглые скобки не являются полноценным
          * математическим выражением. Но возвращаем 1,
          * чтобы сохранить прежнее поведение parser-а.
          */
-        return std::make_unique<Number>("1");
-    }
+        return std::make_unique<Number>("1"); }
 
-    return result;
-}
+    return result; }
 
 /*
  * Документ может содержать несколько математических
  * фрагментов, каждый со своими delimiters.
  */
 std::vector<AstNodePtr> Parser::parse_document()
-{
-    std::vector<AstNodePtr> formulas;
+{   std::vector<AstNodePtr> formulas;
 
-    while (!check(TokenKind::End)) {
-        if (!expect(
-                TokenKind::MathOpen,
-                "ожидалось начало "
-                "математической формулы"
-            )) {
-            return {};
-        }
+    while (!check(TokenKind::End))
+    {   if (!expect(
+                    TokenKind::MathOpen,
+                    "ожидалось начало "
+                    "математической формулы"
+                ))
+        {   return { }; }
 
         AstNodePtr formula =
             parse_relation();
 
-        if (!formula) {
-            return {};
-        }
+        if (!formula)
+        {   return { }; }
 
         if (!expect(
-                TokenKind::MathClose,
-                "ожидался конец "
-                "математической формулы"
-            )) {
-            return {};
-        }
+                    TokenKind::MathClose,
+                    "ожидался конец "
+                    "математической формулы"
+                ))
+        {   return { }; }
 
         formulas.push_back(
             std::move(formula)
-        );
-    }
+        ); }
 
-    if (formulas.empty()) {
-        errors.push_back(
+    if (formulas.empty())
+    {   errors.push_back(
             "В документе не найдено ни одной формулы"
-        );
-    }
+        ); }
 
-    return formulas;
-}
+    return formulas; }
 
 const std::vector<std::string>&
 Parser::get_errors() const
-{
-    return errors;
-}
+{   return errors; }
 
 } // namespace math_ast
 
