@@ -6,11 +6,14 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPalette>
+#include <QTextBlock>
 #include <QTextCharFormat>
 #include <QTextCursor>
 #include <QTextDocument>
 #include <QTextDocumentFragment>
 #include <QTextFormat>
+#include <QTextLayout>
+#include <QTextLine>
 #include <QTextObject>
 #include <QTextOption>
 #include <QLineF>
@@ -131,8 +134,13 @@ static FracGeom fractionGeometry(
         geom.height =
             num_size.height() + den_size.height() + gap * 2.0;
     } else {
-        const QFontMetrics base_fm(base_font);
-        const qreal math_axis = base_fm.ascent() * 0.35 + 3.0;
+        /*
+         * Черта дроби должна лежать на той же math axis, что и
+         * центры операторов (=, +, −) в OperatorObject:
+         * половина x-height над базовой линией.
+         */
+        const QFontMetricsF base_fm(base_font);
+        const qreal math_axis = base_fm.xHeight() * 0.5;
 
         geom.bar_offset = math_axis;
         geom.height = math_axis + gap + num_size.height();
@@ -216,6 +224,54 @@ static QSizeF measureMathPart(
     part_document->setTextWidth(-1.0);
 
     return part_document->documentLayout()->documentSize();
+}
+
+/*
+ * Ascent первой строки мини-документа, то есть расстояние от его
+ * верха до базовой линии. Нужен, чтобы поставить базовую линию
+ * radicand'а на базовую линию строки, а не прижимать его низ
+ * (вместе с descent) к rect.bottom().
+ */
+static qreal mathDocumentAscent(
+    QTextDocument* document,
+    qreal fallback)
+{
+    if (!document) {
+        return fallback;
+    }
+
+    const QTextBlock block = document->firstBlock();
+
+    if (!block.isValid() || !block.layout()) {
+        return fallback;
+    }
+
+    const QTextLine line = block.layout()->lineAt(0);
+
+    return line.isValid() ? line.ascent() : fallback;
+}
+
+static qreal measureMathPartAscent(
+    const QString& html,
+    const QTextFormat& format,
+    QTextDocument* document)
+{
+    QFont base_font = format.toCharFormat().font();
+
+    if (base_font.pointSizeF() <= 0.0 &&
+        base_font.pixelSize() <= 0 &&
+        document) {
+        base_font = document->defaultFont();
+    }
+
+    std::unique_ptr<QTextDocument> part_document(
+        FractionObject::makePartDocument(html, base_font));
+
+    part_document->setTextWidth(-1.0);
+
+    return mathDocumentAscent(
+        part_document.get(),
+        part_document->documentLayout()->documentSize().height());
 }
 
 FractionObject::FractionObject() = default;
@@ -560,21 +616,26 @@ QSizeF SqrtObject::intrinsicSize(
     int,
     const QTextFormat& format)
 {
+    const QString html =
+        format.property(kMathContentProperty).toString();
+
     const QSizeF content = measureMathPart(
-        format.property(kMathContentProperty).toString(),
+        html,
         format,
         document);
+
+    const qreal ascent =
+        measureMathPartAscent(html, format, document);
 
     const qreal width =
         kRadicalWidth + content.width() + kRightPad;
 
-    // documentSize() мини-документа = ascent+descent его строки.
-    // Qt не резервирует ничего ниже rect.bottom(), поэтому
-    // intrinsicSize обязан покрывать и descent radicand'а, и
-    // винкулум сверху — иначе подчерённое (особенно с дробью или
-    // буквами с хвостами) перекрывает нижний блок.
+    // Базовая линия radicand'а ставится на rect.bottom(), поэтому
+    // над ней нужно ровно ascent + зазор под винкулум. Descent
+    // (хвосты букв) в высоту не входит — иначе соседний текст
+    // оказывался бы ниже radicand'а.
     const qreal height =
-        content.height() + kVinculumGap;
+        ascent + kVinculumGap;
 
     return QSizeF(width, height);
 }
@@ -612,16 +673,17 @@ void SqrtObject::drawObject(
         rect.left() + kRadicalWidth;
 
     /*
-     * Qt ставит rect.bottom() inline-объекта на базовую линию
-     * строки и не резервирует ничего ниже. Поэтому весь radicand
-     * (вместе с его descent) сажаем строго в rect: верх — на
-     * rect.top()+kVinculumGap, низ — ровно на rect.bottom().
-     * Винкулум идёт по rect.top(). Такая геометрия тождественна
-     * высоте из intrinsicSize() (content.height()+kVinculumGap) и
-     * согласована с вложенными дробями/корнями внутри radicand'а.
+     * Базовая линия radicand'а должна совпадать с базовой линией
+     * строки (rect.bottom()), как у обычного текста и у \hat.
+     * Раньше низ документа (вместе с descent, например хвостом g)
+     * прижимался к rect.bottom(), и весь radicand всплывал на
+     * величину descent относительно соседнего текста.
      */
-    const qreal content_top_y = rect.top() + kVinculumGap;
-    const qreal vinculum_y = rect.top();
+    const qreal ascent =
+        mathDocumentAscent(content_document.get(), content.height());
+
+    const qreal content_top_y = rect.bottom() - ascent;
+    const qreal vinculum_y = content_top_y - kVinculumGap;
     const qreal baseline_y = rect.bottom();
 
     painter->save();
