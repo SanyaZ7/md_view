@@ -17,11 +17,87 @@ namespace math_ast {
  */
 static std::string encode_pua_marker(char16_t code)
 {
+    /*
+     * Полное UTF-8-кодирование трёхбайтовой последовательности:
+     * раньше средние биты кода терялись, и любой код >= 0xE040
+     * превращался в 0xE000 (маркер дроби).
+     */
     std::string utf8;
-    utf8.push_back(static_cast<char>(0xEE));
-    utf8.push_back(static_cast<char>(0x80));
+    utf8.push_back(static_cast<char>(0xE0 | (code >> 12)));
+    utf8.push_back(static_cast<char>(0x80 | ((code >> 6) & 0x3F)));
     utf8.push_back(static_cast<char>(0x80 | (code & 0x3F)));
     return utf8;
+}
+
+/*
+ * Маркеры операторов на математической оси.
+ *
+ * Глифы =, +, − в шрифтах сидят выше середины x-height, а Qt HTML
+ * не поддерживает произвольный vertical-align (проценты и пиксели
+ * игнорируются). Поэтому оператор передаётся внешнему слою как
+ * PUA-последовательность:
+ *
+ *   U+E040 <символ> U+E041
+ *
+ * MarkdownGraphicsView превратит её в inline-объект, который рисует
+ * глиф с точным смещением к середине x-height (math axis).
+ * Минус заменяется на U+2212 (MINUS SIGN), как в TeX.
+ */
+static std::string axis_operator_marker(const std::string& operation)
+{
+    const std::string symbol =
+        operation == "-" ? "\xE2\x88\x92" : operation;
+
+    return encode_pua_marker(0xE040) +
+           symbol +
+           encode_pua_marker(0xE041);
+}
+
+/*
+ * Имена функций-операторов. Печатаются прямым шрифтом и не
+ * отделяются пробелом от своего аргумента: \log x, \max(a,b),
+ * \lim_{x \to 0}.
+ */
+static bool is_operator_name(const std::string& name)
+{
+    static const char* const kOperatorNames[] = {
+        "lim", "limsup", "liminf", "max", "min", "sup",
+        "inf", "arg", "deg", "det", "dim", "exp", "gcd",
+        "hom", "ker", "lg", "ln", "log", "Pr", "sin",
+        "cos", "tan", "cot", "sec", "csc", "arcsin",
+        "arccos", "arctan", "sinh", "cosh", "tanh",
+        "sign"
+    };
+
+    for (const char* candidate : kOperatorNames) {
+        if (name == candidate) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/*
+ * Команды форматирования и акценты: их аргумент примыкает к
+ * следующему символу без межсимвольного пробела, как в LaTeX
+ * (\mathrm{d}x, \mathbb{R}x, \vec{v}w).
+ */
+static bool is_formatting_name(const std::string& name)
+{
+    static const char* const kFormattingNames[] = {
+        "mathbf", "mathbb", "mathcal", "text", "mathrm",
+        "operatorname", "mbox", "textrm", "vec", "bar",
+        "overline", "underline", "tilde", "hat", "widehat"
+    };
+
+    for (const char* candidate : kFormattingNames) {
+        if (name == candidate) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 std::string render_inline_formula(
@@ -708,40 +784,120 @@ std::string render_inline_formula(
              * \lim, \sin, \log, \det, ... Пределы и индексы у них
              * остаются подстрочными/надстрочными.
              */
-            if (name == "lim" || name == "limsup" || name == "liminf" ||
-                name == "max" || name == "min" || name == "sup" ||
-                name == "inf" || name == "arg" || name == "deg" ||
-                name == "det" || name == "dim" || name == "exp" ||
-                name == "gcd" || name == "hom" || name == "ker" ||
-                name == "lg" || name == "ln" || name == "log" ||
-                name == "Pr" || name == "sin" || name == "cos" ||
-                name == "tan" || name == "cot" || name == "sec" ||
-                name == "csc" || name == "arcsin" || name == "arccos" ||
-                name == "arctan" || name == "sinh" || name == "cosh" ||
-                name == "tanh") {
+            if (is_operator_name(name)) {
                 return name;
-            }
-
-            /*
-             * Пробелы: \, \; \: \! и \quad \qquad — в обычную
-             * и широкую (em space) ширину соответственно.
-             */
-            if (name == "," || name == ";" || name == ":" || name == "!") {
-                return std::string("\u2009");         /* тонкий пробел */
-            }
-
-            if (name == "quad") {
-                return std::string("\u2003");         /* em space */
-            }
-
-            if (name == "qquad") {
-                return std::string("\u2003\u2003");
             }
 
             const std::string symbol =
                 greek_symbol(name);
 
             return symbol;
+        };
+
+    /*
+     * Команды пробелов: \, \; \: \! \quad \qquad.
+     *
+     * Ширина задаётся сущностями &nbsp;, а не символами
+     * U+2009/U+2003: QTextDocument не отрисует глиф, которого нет
+     * в шрифте, и такой пробел просто исчезнет. Поэтому эти команды
+     * возвращаются как готовый HTML и не проходят через
+     * escape_html(). \! (отрицательный пробел) в HTML не выразим —
+     * он даёт пустую строку.
+     */
+    const auto is_space_command =
+        [](const std::string& name) {
+            return name == "," || name == ";" || name == ":" ||
+                   name == "!" || name == "quad" || name == "qquad";
+        };
+
+    const auto space_command_html =
+        [](const std::string& name) {
+            if (name == "," || name == ";" || name == ":") {
+                return std::string("&#8201;");
+            }
+
+            if (name == "!") {
+                return std::string();
+            }
+
+            if (name == "quad") {
+                return std::string("&#160;&#160;&#160;");
+            }
+
+            return std::string(
+                       "&#160;&#160;&#160;&#160;&#160;&#160;");
+        };
+
+    /*
+     * True, если «правый край» выражения — команда пробела.
+     *
+     * Цепочка `a \quad b \quad c` разбирается как
+     * `*((a, \quad), b), \quad), c`, поэтому проверка идёт по
+     * правым операндам вложенного неявного умножения.
+     */
+    std::function<bool(const AstNode&)> ends_with_space_command;
+
+    ends_with_space_command =
+        [&](const AstNode& node) -> bool {
+            if (const CommandNode* command =
+                    dynamic_cast<const CommandNode*>(&node)) {
+                return is_space_command(command->name);
+            }
+
+            if (const BinaryOperation* binary =
+                    dynamic_cast<const BinaryOperation*>(&node)) {
+                return binary->operation == "*" &&
+                       binary->right &&
+                       ends_with_space_command(*binary->right);
+            }
+
+            return false;
+        };
+
+    /*
+     * Пара операндов неявного умножения, которая пишется слитно,
+     * без межсимвольного пробела:
+     *
+     *   \mathrm{d}x, \mathbb{R}x, \text{...}x   — форматирование
+     *   \max(a,b), \operatorname{sign}(x)       — функция перед "("
+     *   a\,b, a \quad b                         — команда пробела
+     *
+     * \log x и \sin x, наоборот, остаются с пробелом: это имя
+     * функции и отдельный аргумент.
+     */
+    const auto is_tight_pair =
+        [&is_space_command, &ends_with_space_command](
+            const AstNode& left_node,
+            const AstNode& right_node) {
+            if (const CommandWithArgument* command =
+                    dynamic_cast<const CommandWithArgument*>(
+                        &left_node)) {
+                return is_formatting_name(command->name);
+            }
+
+            if (const CommandNode* command =
+                    dynamic_cast<const CommandNode*>(&right_node)) {
+                return is_space_command(command->name);
+            }
+
+            if (ends_with_space_command(left_node)) {
+                return true;
+            }
+
+            if (const CommandNode* command =
+                    dynamic_cast<const CommandNode*>(&left_node)) {
+                if (!is_operator_name(command->name)) {
+                    return false;
+                }
+
+                const Group* group =
+                    dynamic_cast<const Group*>(&right_node);
+
+                return group != nullptr &&
+                       group->open == "(";
+            }
+
+            return false;
         };
 
     std::function<std::string(const AstNode&)> render_node;
@@ -819,6 +975,14 @@ std::string render_inline_formula(
              */
             if (const CommandNode* command =
                     dynamic_cast<const CommandNode*>(&node)) {
+                /*
+                 * Команды пробелов отдают готовый HTML, поэтому
+                 * экранирование к ним не применяется.
+                 */
+                if (is_space_command(command->name)) {
+                    return space_command_html(command->name);
+                }
+
                 const std::string symbol =
                     command_symbol(command->name);
 
@@ -861,9 +1025,14 @@ std::string render_inline_formula(
                      * аргументом (QTextDocument игнорирует CSS-
                      * позиционирование, поэтому прежний вариант с
                      * position:absolute давал смещение шапки).
+                     *
+                     * Аргумент не экранируется: внешний слой
+                     * перечитывает его как HTML в мини-документе
+                     * (FractionObject::makePartDocument), поэтому
+                     * экранирование показывало бы «<i>H</i>» literal.
                      */
                     return encode_pua_marker(0xE020) +
-                           escape_html(argument) +
+                           argument +
                            encode_pua_marker(0xE021);
                 }
 
@@ -889,7 +1058,7 @@ if (name == "mathbf") {
                      * подкорренным выражением.
                      */
                     return encode_pua_marker(0xE010) +
-                           escape_html(argument) +
+                           argument +
                            encode_pua_marker(0xE011);
                 }
 
@@ -958,12 +1127,8 @@ if (name == "mathbf") {
              */
             if (const UnaryOperation* unary =
                     dynamic_cast<const UnaryOperation*>(&node)) {
-                return escape_html(
-                           std::string(
-                               1,
-                               unary->operation
-                           )
-                       ) +
+                return axis_operator_marker(
+                           std::string(1, unary->operation)) +
                        render_node(*unary->operand);
             }
 
@@ -1026,16 +1191,31 @@ if (name == "mathbf") {
                             return utf8;
                         };
 
+                    /*
+                     * Числитель и знаменатель передаются как HTML,
+                     * без экранирования: внешний слой перечитывает
+                     * их в мини-документе объекта, где теги <i>,
+                     * <sub>, <sup> и вложенные маркеры снова
+                     * обрабатываются штатно.
+                     */
                     return encode_marker(frac_begin) +
-                           escape_html(left) +
+                           left +
                            encode_marker(frac_sep) +
-                           escape_html(right) +
+                           right +
                            encode_marker(frac_end);
                 }
                 /*
                  * Неявное умножение.
+                 *
+                 * Слитно пишутся \mathrm{d}x, \max(a,b), a\,b;
+                 * \log x и \sin x, наоборот, сохраняют пробел.
                  */
                 if (binary->operation == "*") {
+                    if (is_tight_pair(*binary->left,
+                                      *binary->right)) {
+                        return left + right;
+                    }
+
                     return left +
                            "<span "
                            "class=\"math-mul\">"
@@ -1045,16 +1225,39 @@ if (name == "mathbf") {
                 }
 
                 /*
+                 * Запятая: разделитель аргументов, а не оператор.
+                 * Идёт сразу за левым операндом, отделена от него
+                 * обычным пробелом.
+                 */
+                if (binary->operation == ",") {
+                    return left +
+                           "<span class=\"math-op\">,</span> " +
+                           right;
+                }
+
+                /*
+                 * Операторы на математической оси (=, +, -)
+                 * передаются внешнему слою маркерами, чтобы
+                 * выровнять их по середине x-height. Слэш / сидит
+                 * на базовой линии и остаётся обычным текстом.
+                 */
+                if (binary->operation == "+" ||
+                    binary->operation == "-" ||
+                    binary->operation == "=") {
+                    return left +
+                           "<span class=\"math-op\"> " +
+                           axis_operator_marker(binary->operation) +
+                           " </span>" +
+                           right;
+                }
+
+                /*
                  * Сюда попадают:
                  *
-                 *   +
-                 *   -
                  *   /
-                 *   =
-                 *   ,
                  *
-                 * Обычное деление теперь отображается
-                 * горизонтально, а не таблицей.
+                 * Обычное деление отображается горизонтально,
+                 * а не таблицей.
                  */
                 return left +
                        "<span class=\"math-op\"> " +
@@ -1065,11 +1268,16 @@ if (name == "mathbf") {
 
             /*
              * Степень.
+             *
+             * Тонкий пробел в начале <sup> отодвигает показатель
+             * вправо на ~2px, чтобы он не сливался с курсивной
+             * буквой (в Qt HTML нет другого способа задать отступ
+             * внутри inline-элемента: padding/margin игнорируются).
              */
             if (const Power* power =
                     dynamic_cast<const Power*>(&node)) {
                 return render_node(*power->base) +
-                       "<sup>" +
+                       "<sup>&#8201;" +
                        render_node(*power->exponent) +
                        "</sup>";
             }

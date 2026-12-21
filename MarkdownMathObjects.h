@@ -136,5 +136,35 @@ private:
     static const int kRightPad = 2;
 };
 
+/*
+ * Inline-объект оператора на математической оси (=, +, −).
+ * Рисует символ с точным вертикальным смещением к середине
+ * x-height (math axis), поскольку Qt HTML не поддерживает
+ * произвольный vertical-align.
+ */
+class OperatorObject : public QObject, public QTextObjectInterface
+{
+    Q_OBJECT
+    Q_INTERFACES(QTextObjectInterface)
+
+public:
+    static OperatorObject* instance();
+
+    QSizeF intrinsicSize(
+        QTextDocument* document,
+        int posInDocument,
+        const QTextFormat& format) override;
+
+    void drawObject(
+        QPainter* painter,
+        const QRectF& rect,
+        QTextDocument* document,
+        int posInDocument,
+        const QTextFormat& format) override;
+
+private:
+    OperatorObject();
+};
+
 #endif // MARKDOWN_MATH_OBJECTS_H
 

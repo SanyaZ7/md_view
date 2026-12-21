@@ -2,11 +2,14 @@
 
 #include <QAbstractTextDocumentLayout>
 #include <QFontMetrics>
+#include <QFontMetricsF>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPalette>
 #include <QTextCharFormat>
 #include <QTextCursor>
 #include <QTextDocument>
+#include <QTextDocumentFragment>
 #include <QTextFormat>
 #include <QTextObject>
 #include <QTextOption>
@@ -52,8 +55,16 @@ static const QChar kSqrtEnd(QChar(0xE011));
 static const QChar kHatBegin(QChar(0xE020));
 static const QChar kHatEnd(QChar(0xE021));
 
+/*
+ * Маркеры операторов на математической оси:
+ *   U+E040 <символ> U+E041
+ */
+static const QChar kOpBegin(QChar(0xE040));
+static const QChar kOpEnd(QChar(0xE041));
+
 static const int kSqrtObjectType = QTextFormat::UserObject + 2;
 static const int kHatObjectType = QTextFormat::UserObject + 3;
+static const int kOpObjectType = QTextFormat::UserObject + 5;
 
 /*
  * True, если часть дроби (числитель/знаменатель) сама содержит
@@ -136,19 +147,71 @@ static FracGeom fractionGeometry(
 static const int kMathContentProperty = QTextFormat::UserProperty + 3;
 
 /*
+ * HTML-содержимое диапазона [begin, endInclusive] документа.
+ *
+ * toPlainText() снимает форматирование (<sup>, <sub>, <i>), поэтому
+ * содержимое дробей, корней и шляп извлекаем через выделение
+ * QTextCursor: selection().toHtml() сохраняет вертикальное
+ * выравнивание и курсив. Из полного HTML-документа берём только
+ * фрагмент между маркерами StartFragment/EndFragment.
+ */
+static QString extractHtmlFragment(
+    QTextDocument* document,
+    int begin,
+    int endInclusive)
+{
+    if (!document || begin < 0 || endInclusive < begin) {
+        return QString();
+    }
+
+    QTextCursor cursor(document);
+    cursor.setPosition(begin);
+    cursor.setPosition(
+        qMin(endInclusive + 1, document->characterCount() - 1),
+        QTextCursor::KeepAnchor);
+
+    const QString html = cursor.selection().toHtml();
+
+    const QString start_marker =
+        QStringLiteral("<!--StartFragment-->");
+    const QString end_marker =
+        QStringLiteral("<!--EndFragment-->");
+
+    const int start = html.indexOf(start_marker);
+    const int end = html.indexOf(end_marker);
+
+    if (start >= 0 && end > start) {
+        return html.mid(
+            start + start_marker.size(),
+            end - start - start_marker.size());
+    }
+
+    return html;
+}
+
+/*
  * Общий базовый функционал для inline-объектов, которые рисуют
  * один вложенный мини-документ (radicand у \sqrt, argument у \hat)
  * и измеряют его через FractionObject-хелперы.
+ *
+ * Шрифт здесь не уменьшается: \sqrt и \hat в TeX не меняют
+ * размер аргумента. Уменьшение применяется только к дробям.
  */
 static QSizeF measureMathPart(
     const QString& html,
-    const QTextFormat& format)
+    const QTextFormat& format,
+    QTextDocument* document)
 {
-    const QFont part_font = FractionObject::partFont(
-        format.toCharFormat().font());
+    QFont base_font = format.toCharFormat().font();
+
+    if (base_font.pointSizeF() <= 0.0 &&
+        base_font.pixelSize() <= 0 &&
+        document) {
+        base_font = document->defaultFont();
+    }
 
     std::unique_ptr<QTextDocument> part_document(
-        FractionObject::makePartDocument(html, part_font));
+        FractionObject::makePartDocument(html, base_font));
 
     part_document->setTextWidth(-1.0);
 
@@ -160,6 +223,8 @@ FractionObject::FractionObject() = default;
 SqrtObject::SqrtObject() = default;
 
 HatObject::HatObject() = default;
+
+OperatorObject::OperatorObject() = default;
 
 QSizeF FractionObject::measurePart(
     const QString& html,
@@ -444,14 +509,16 @@ void FractionObject::installFractionObjects(QTextDocument* document)
         const FractionRange& range = ranges.at(r);
 
         const QString num =
-            plain.mid(
+            extractHtmlFragment(
+                document,
                 range.begin + 1,
-                range.sep - range.begin - 1);
+                range.sep - 1);
 
         const QString den =
-            plain.mid(
+            extractHtmlFragment(
+                document,
                 range.sep + 1,
-                range.end - range.sep - 1);
+                range.end - 1);
 
         cursor.setPosition(range.begin);
         cursor.setPosition(
@@ -493,11 +560,10 @@ QSizeF SqrtObject::intrinsicSize(
     int,
     const QTextFormat& format)
 {
-    Q_UNUSED(document);
-
     const QSizeF content = measureMathPart(
         format.property(kMathContentProperty).toString(),
-        format);
+        format,
+        document);
 
     const qreal width =
         kRadicalWidth + content.width() + kRightPad;
@@ -531,12 +597,10 @@ void SqrtObject::drawObject(
         base_font = document->defaultFont();
     }
 
-    const QFont part_font = FractionObject::partFont(base_font);
-
     std::unique_ptr<QTextDocument> content_document(
         FractionObject::makePartDocument(
             content_html,
-            part_font));
+            base_font));
 
     content_document->setTextWidth(-1.0);
 
@@ -616,11 +680,10 @@ QSizeF HatObject::intrinsicSize(
     int,
     const QTextFormat& format)
 {
-    Q_UNUSED(document);
-
     const QSizeF content = measureMathPart(
         format.property(kMathContentProperty).toString(),
-        format);
+        format,
+        document);
 
     const qreal width =
         qMax(
@@ -651,15 +714,12 @@ void HatObject::drawObject(
         base_font = document->defaultFont();
     }
 
-    const QFont part_font =
-        FractionObject::partFont(base_font);
-
-    const QFontMetrics part_fm(part_font);
+    const QFontMetrics part_fm(base_font);
 
     std::unique_ptr<QTextDocument> content_document(
         FractionObject::makePartDocument(
             content_html,
-            part_font));
+            base_font));
 
     content_document->setTextWidth(-1.0);
 
@@ -722,6 +782,90 @@ void HatObject::drawObject(
     painter->restore();
 }
 
+/*
+ * Inline-объект оператора на математической оси (=, +, −).
+ *
+ * rect.bottom() у inline-объекта — базовая линия строки. Контур
+ * глифа измеряется через QPainterPath::addText (точные метрики
+ * шрифта, без hinting-смещений), после чего drawText рисует символ
+ * с базовой линией, сдвинутой так, чтобы центр глифа оказался на
+ * math axis — половине x-height над базовой линией.
+ */
+OperatorObject* OperatorObject::instance()
+{
+    static OperatorObject object;
+    return &object;
+}
+
+static QFont operatorBaseFont(
+    const QTextFormat& format,
+    QTextDocument* document)
+{
+    QFont base_font = format.toCharFormat().font();
+
+    if (base_font.pointSizeF() <= 0.0 &&
+        base_font.pixelSize() <= 0 &&
+        document) {
+        base_font = document->defaultFont();
+    }
+
+    return base_font;
+}
+
+QSizeF OperatorObject::intrinsicSize(
+    QTextDocument* document,
+    int,
+    const QTextFormat& format)
+{
+    const QString symbol =
+        format.property(kMathContentProperty).toString();
+
+    const QFont base_font =
+        operatorBaseFont(format, document);
+
+    const QFontMetricsF fm(base_font);
+
+    return QSizeF(
+        fm.horizontalAdvance(symbol),
+        fm.ascent());
+}
+
+void OperatorObject::drawObject(
+    QPainter* painter,
+    const QRectF& rect,
+    QTextDocument* document,
+    int,
+    const QTextFormat& format)
+{
+    const QString symbol =
+        format.property(kMathContentProperty).toString();
+
+    if (symbol.isEmpty()) {
+        return;
+    }
+
+    const QFont base_font =
+        operatorBaseFont(format, document);
+
+    const QFontMetricsF fm(base_font);
+
+    QPainterPath glyph_path;
+    glyph_path.addText(0.0, 0.0, base_font, symbol);
+
+    const QRectF glyph = glyph_path.boundingRect();
+
+    const qreal math_axis = fm.xHeight() * 0.5;
+    const qreal baseline_y =
+        rect.bottom() - math_axis - glyph.center().y();
+
+    painter->save();
+    painter->setFont(base_font);
+    painter->drawText(
+        QPointF(rect.left(), baseline_y),
+        symbol);
+    painter->restore();
+}
+
 namespace MarkdownMathObjects
 {
     void registerHandlers(QTextDocument* document)
@@ -741,6 +885,10 @@ namespace MarkdownMathObjects
         document->documentLayout()->registerHandler(
             kHatObjectType,
             HatObject::instance());
+
+        document->documentLayout()->registerHandler(
+            kOpObjectType,
+            OperatorObject::instance());
     }
 
     void installObjects(QTextDocument* document)
@@ -758,7 +906,8 @@ namespace MarkdownMathObjects
         enum MathType {
             FracType = 0,
             SqrtType = 1,
-            HatType = 2
+            HatType = 2,
+            OpType = 3
         };
 
         struct MathNode {
@@ -782,12 +931,14 @@ namespace MarkdownMathObjects
             const bool is_open =
                 symbol == kFracBegin ||
                 symbol == kSqrtBegin ||
-                symbol == kHatBegin;
+                symbol == kHatBegin ||
+                symbol == kOpBegin;
 
             const bool is_close =
                 symbol == kFracEnd ||
                 symbol == kSqrtEnd ||
-                symbol == kHatEnd;
+                symbol == kHatEnd ||
+                symbol == kOpEnd;
 
             if (is_open) {
                 if (depth == 0) {
@@ -798,7 +949,9 @@ namespace MarkdownMathObjects
                             ? FracType
                             : (symbol == kSqrtBegin
                                    ? SqrtType
-                                   : HatType);
+                                   : (symbol == kHatBegin
+                                          ? HatType
+                                          : OpType));
                     frac_depth = 0;
                 }
 
@@ -870,14 +1023,16 @@ namespace MarkdownMathObjects
             if (node.type == FracType &&
                 node.sep > node.begin) {
                 const QString num =
-                    plain.mid(
+                    extractHtmlFragment(
+                        document,
                         node.begin + 1,
-                        node.sep - node.begin - 1);
+                        node.sep - 1);
 
                 const QString den =
-                    plain.mid(
+                    extractHtmlFragment(
+                        document,
                         node.sep + 1,
-                        node.end - node.sep - 1);
+                        node.end - 1);
 
                 object_format.setObjectType(kFracObjectType);
                 object_format.setProperty(
@@ -888,9 +1043,10 @@ namespace MarkdownMathObjects
                     den);
             } else if (node.type == SqrtType) {
                 const QString radicand =
-                    plain.mid(
+                    extractHtmlFragment(
+                        document,
                         node.begin + 1,
-                        node.end - node.begin - 1);
+                        node.end - 1);
 
                 object_format.setObjectType(kSqrtObjectType);
                 object_format.setProperty(
@@ -898,14 +1054,25 @@ namespace MarkdownMathObjects
                     radicand);
             } else if (node.type == HatType) {
                 const QString argument =
-                    plain.mid(
+                    extractHtmlFragment(
+                        document,
                         node.begin + 1,
-                        node.end - node.begin - 1);
+                        node.end - 1);
 
                 object_format.setObjectType(kHatObjectType);
                 object_format.setProperty(
                     kMathContentProperty,
                     argument);
+            } else if (node.type == OpType) {
+                const QString symbol =
+                    plain.mid(
+                        node.begin + 1,
+                        node.end - node.begin - 1);
+
+                object_format.setObjectType(kOpObjectType);
+                object_format.setProperty(
+                    kMathContentProperty,
+                    symbol);
             } else {
                 continue;
             }
