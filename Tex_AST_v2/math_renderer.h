@@ -5,13 +5,9 @@
 
 namespace math_ast {
 
-std::string render_inline_formula(
-    const std::string& source
-);
+std::string render_inline_formula(const std::string& source);
 
-std::string render_block_formula(
-    const std::string& source
-);
+std::string render_block_formula(const std::string& source);
 
 } // namespace math_ast
 
