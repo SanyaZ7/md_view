@@ -106,31 +106,101 @@ static bool containsNestedMath(const QString& part)
 /*
  * Единая геометрия дроби для intrinsicSize() и drawObject().
  *
- * Qt резервирует под inline-объект ровно intrinsicSize() и ставит
- * rect.bottom() на базовую линию строки (descent объекта == 0).
- * Отсюда взаимоисключающие требования: поставить черту дроби на
- * math axis строки (чтобы простая дробь не всплывала относительно
- * текста) ИЛИ не выпускать знаменатель ниже rect.bottom() (чтобы
- * он не перекрывал следующий блок). Одновременно — нельзя.
+ * bar_offset — расстояние от базовой линии строки вверх до черты;
+ * height — желаемый выступ над базовой линией; descent — выступ под
+ * базовой линией. По height и descent intrinsicSize() подбирает
+ * высоту объекта (с учётом AlignMiddle), а drawObject() рисует от
+ * вычисленной базовой линии. Так измерение и отрисовка не
+ * разъезжаются, а свисающий знаменатель входит в rect объекта и
+ * перерисовывается при blit-прокрутке.
  *
- * Поэтому два режима, выбираемые по типу знаменателя:
+ * Два режима, выбираемые по типу знаменателя:
  *
  *   simple (знаменатель без вложенной формулы): черта ставится на
- *     math axis, знаменатель слегка провисает ниже baseline (как в
- *     TeX). Это убирает всплытие простых дробей.
+ *     math axis, знаменатель слегка провисает ниже базовой линии
+ *     (как в TeX). Это убирает всплытие простых дробей.
  *
  *   nested (знаменатель содержит \frac/\sqrt/\hat): знаменатель
- *     прижимается к rect.bottom(), весь контент дроби вписан в rect,
- *     ничего не перекрывает нижний блок.
- *
- * bar_offset — расстояние от rect.bottom() вверх до черты; height —
- * высота, возвращаемая intrinsicSize(). Оба вычисляются здесь, чтобы
- * измерение и отрисовка не разъезжались.
+ *     прижимается к базовой линии, весь контент дроби вписан в
+ *     выступ над ней, descent == 0.
  */
 struct FracGeom {
     qreal bar_offset = 0.0;
     qreal height = 0.0;
+    qreal descent = 0.0;
 };
+
+/*
+ * Шрифт математического объекта из формата с запасным вариантом
+ * document->defaultFont().
+ */
+static QFont mathBaseFont(
+    const QTextFormat& format,
+    QTextDocument* document)
+{
+    QFont base_font = format.toCharFormat().font();
+
+    if (base_font.pointSizeF() <= 0.0 &&
+        base_font.pixelSize() <= 0 &&
+        document) {
+        base_font = document->defaultFont();
+    }
+
+    return base_font;
+}
+
+/*
+ * True, если объект установлен с вертикальным выравниванием
+ * AlignMiddle (тогда Qt сама делит его высоту на ascent/descent).
+ */
+static bool isMiddleAligned(const QTextFormat& format)
+{
+    return format.toCharFormat().verticalAlignment()
+        == QTextCharFormat::AlignMiddle;
+}
+
+/*
+ * Qt резервирует под inline-объект intrinsicSize(). Для
+ * QTextCharFormat::AlignMiddle QTextDocumentLayout делит высоту
+ * объекта на ascent и descent относительно половины x-height:
+ *   ascent  = (height + halfX) / 2
+ *   descent = (height - halfX) / 2
+ * Поэтому, зная желаемые выступы рисунка над и под базовой линией
+ * (max_up и max_down), можно подобрать height так, чтобы рисунок
+ * целиком помещался в rect. Это важно для частичной перерисовки:
+ * объект, нарисованный за пределами rect, при blit-прокрутке
+ * QGraphicsView обрезается по строке и оставляет артефакт.
+ */
+static qreal middleAlignedHeight(
+    qreal max_up,
+    qreal max_down,
+    const QFont& font)
+{
+    const qreal half_x =
+        QFontMetrics(font).xHeight() / 2.0;
+
+    const qreal height = qMax(
+        2.0 * max_up - half_x,
+        2.0 * max_down + half_x);
+
+    return qMax(height, half_x);
+}
+
+/*
+ * Базовая линия строки для AlignMiddle-объекта по его rect.
+ */
+static qreal middleAlignedBaseline(
+    const QRectF& rect,
+    const QFont& font)
+{
+    const qreal half_x =
+        QFontMetrics(font).xHeight() / 2.0;
+
+    const qreal descent =
+        (rect.height() - half_x) / 2.0;
+
+    return rect.bottom() - descent;
+}
 
 static FracGeom fractionGeometry(
     const QString& num,
@@ -146,6 +216,7 @@ static FracGeom fractionGeometry(
         geom.bar_offset = den_size.height() + gap;
         geom.height =
             num_size.height() + den_size.height() + gap * 2.0;
+        geom.descent = 0.0;
     } else {
         /*
          * Черта дроби должна лежать на той же math axis, что и
@@ -157,6 +228,8 @@ static FracGeom fractionGeometry(
 
         geom.bar_offset = math_axis;
         geom.height = math_axis + gap + num_size.height();
+        geom.descent =
+            gap + den_size.height() - math_axis;
     }
 
     return geom;
@@ -351,7 +424,14 @@ QSizeF FractionObject::intrinsicSize(
     const qreal width =
         qMax(num_size.width(), den_size.width()) + kFracHPad * 2.0;
 
-    return QSizeF(width, geom.height);
+    const qreal height = isMiddleAligned(format)
+        ? middleAlignedHeight(
+              geom.height,
+              geom.descent,
+              base_font)
+        : geom.height;
+
+    return QSizeF(width, height);
 }
 
 void FractionObject::drawObject(
@@ -396,14 +476,18 @@ void FractionObject::drawObject(
      * Геометрия дроби берётся из fractionGeometry() — того же
      * расчёта, что и в intrinsicSize(), поэтому измерение и
      * отрисовка не разъезжаются. bar_offset задаёт высоту черты над
-     * rect.bottom() (= базовой линией строки): для простой дроби
-     * это math axis (дробь садится ровно на текст), для составной —
-     * весь контент вписан в rect без перекрытия нижнего блока.
+     * базовой линией строки: для простой дроби это math axis (дробь
+     * садится ровно на текст), для составной — весь контент вписан
+     * в rect без перекрытия нижнего блока.
      */
     const FracGeom geom = fractionGeometry(
         num, den, num_size, den_size, base_font, kFracBarGap);
 
-    const qreal bar_y = rect.bottom() - geom.bar_offset;
+    const qreal baseline = isMiddleAligned(format)
+        ? middleAlignedBaseline(rect, base_font)
+        : rect.bottom();
+
+    const qreal bar_y = baseline - geom.bar_offset;
     const qreal num_top =
         bar_y - kFracBarGap - num_size.height();
     const qreal den_top = bar_y + kFracBarGap;
@@ -605,6 +689,8 @@ void FractionObject::installFractionObjects(QTextDocument* document)
 
         QTextCharFormat object_format;
         object_format.setFont(base_font);
+        object_format.setVerticalAlignment(
+            QTextCharFormat::AlignMiddle);
 
         object_format.setObjectType(kFracObjectType);
         object_format.setProperty(kFracNumProperty, num);
@@ -642,15 +728,22 @@ QSizeF SqrtObject::intrinsicSize(
     const qreal ascent =
         measureMathPartAscent(html, format, document);
 
+    const QFont base_font =
+        mathBaseFont(format, document);
+
     const qreal width =
         kRadicalWidth + content.width() + kRightPad;
 
-    // Базовая линия radicand'а ставится на rect.bottom(), поэтому
-    // над ней нужно ровно ascent + зазор под винкулум. Descent
-    // (хвосты букв) в высоту не входит — иначе соседний текст
-    // оказывался бы ниже radicand'а.
-    const qreal height =
-        ascent + kVinculumGap;
+    // Базовая линия radicand'а ставится на базовую линию строки,
+    // поэтому над ней нужно ровно ascent + зазор под винкулум.
+    // Descent (хвосты букв) теперь входит в descent inline-объекта,
+    // чтобы строка и её перерисовка учитывали свисающую часть.
+    const qreal max_up = ascent + kVinculumGap;
+    const qreal max_down = content.height() - ascent;
+    const qreal height = middleAlignedHeight(
+        max_up,
+        max_down,
+        base_font);
 
     return QSizeF(width, height);
 }
@@ -689,17 +782,20 @@ void SqrtObject::drawObject(
 
     /*
      * Базовая линия radicand'а должна совпадать с базовой линией
-     * строки (rect.bottom()), как у обычного текста и у \hat.
-     * Раньше низ документа (вместе с descent, например хвостом g)
-     * прижимался к rect.bottom(), и весь radicand всплывал на
-     * величину descent относительно соседнего текста.
+     * строки, как у обычного текста и у \hat. Раньше низ документа
+     * (вместе с descent, например хвостом g) прижимался к низу
+     * rect, и весь radicand всплывал на величину descent
+     * относительно соседнего текста.
      */
     const qreal ascent =
         mathDocumentAscent(content_document.get(), content.height());
 
-    const qreal content_top_y = rect.bottom() - ascent;
+    const qreal baseline =
+        middleAlignedBaseline(rect, base_font);
+
+    const qreal content_top_y = baseline - ascent;
     const qreal vinculum_y = content_top_y - kVinculumGap;
-    const qreal baseline_y = rect.bottom();
+    const qreal baseline_y = baseline;
 
     painter->save();
     painter->setRenderHint(QPainter::Antialiasing, true);
@@ -762,13 +858,28 @@ QSizeF HatObject::intrinsicSize(
         format,
         document);
 
+    const QFont base_font =
+        mathBaseFont(format, document);
+
+    const QFontMetrics part_fm(base_font);
+
     const qreal width =
         qMax(
             content.width(),
             static_cast<qreal>(kHatWidth));
 
-    const qreal height =
-        content.height() + kHatHeight + kHatGap;
+    // Верх крыши и ascent аргумента — над базовой линией, хвосты
+    // аргумента (descent) — под ней.
+    const qreal max_up = qMax(
+        static_cast<qreal>(part_fm.ascent()),
+        static_cast<qreal>(part_fm.capHeight()) +
+            kHatGap + kHatHeight);
+    const qreal max_down =
+        content.height() - part_fm.ascent();
+    const qreal height = middleAlignedHeight(
+        max_up,
+        max_down,
+        base_font);
 
     return QSizeF(width + kRightPad, height);
 }
@@ -808,10 +919,11 @@ void HatObject::drawObject(
         (rect.width() - kRightPad - content.width()) / 2.0;
 
     /*
-     * Baseline аргумента сажаем на rect.bottom() (базовую линию
-     * строки), чтобы H не всплывал над остальной формулой.
+     * Baseline аргумента сажаем на базовую линию строки, чтобы H
+     * не всплывал над остальной формулой.
      */
-    const qreal baseline_y = rect.bottom();
+    const qreal baseline_y =
+        middleAlignedBaseline(rect, base_font);
     const qreal content_top_y =
         baseline_y - part_fm.ascent();
 
@@ -862,7 +974,8 @@ void HatObject::drawObject(
 /*
  * Inline-объект \overline{...}: черта по всей ширине аргумента.
  * Геометрия повторяет \hat: базовая линия аргумента садится на
- * rect.bottom(), поэтому аргумент не всплывает относительно текста.
+ * базовую линию строки, поэтому аргумент не всплывает относительно
+ * текста.
  */
 OverlineObject* OverlineObject::instance()
 {
@@ -886,12 +999,19 @@ QSizeF OverlineObject::intrinsicSize(
     const qreal ascent =
         measureMathPartAscent(html, format, document);
 
+    const QFont base_font =
+        mathBaseFont(format, document);
+
     const qreal width =
         qMax(content.width(), static_cast<qreal>(1.0)) + kRightPad;
 
     // Над базовой линией: ascent аргумента + зазор + толщина черты.
-    const qreal height =
-        ascent + kOverlineGap + 1.0;
+    const qreal max_up = ascent + kOverlineGap + 1.0;
+    const qreal max_down = content.height() - ascent;
+    const qreal height = middleAlignedHeight(
+        max_up,
+        max_down,
+        base_font);
 
     return QSizeF(width, height);
 }
@@ -927,7 +1047,8 @@ void OverlineObject::drawObject(
     const qreal ascent =
         mathDocumentAscent(content_document.get(), content.height());
 
-    const qreal baseline_y = rect.bottom();
+    const qreal baseline_y =
+        middleAlignedBaseline(rect, base_font);
     const qreal content_top_y = baseline_y - ascent;
 
     // Черта привязана к cap height аргумента, а не к ascent шрифта:
@@ -964,11 +1085,12 @@ void OverlineObject::drawObject(
 /*
  * Inline-объект оператора на математической оси (=, +, −).
  *
- * rect.bottom() у inline-объекта — базовая линия строки. Контур
- * глифа измеряется через QPainterPath::addText (точные метрики
- * шрифта, без hinting-смещений), после чего drawText рисует символ
- * с базовой линией, сдвинутой так, чтобы центр глифа оказался на
- * math axis — половине x-height над базовой линией.
+ * Базовая линия строки восстанавливается из rect с учётом
+ * AlignMiddle. Контур глифа измеряется через QPainterPath::addText
+ * (точные метрики шрифта, без hinting-смещений), после чего
+ * drawText рисует символ с базовой линией, сдвинутой так, чтобы
+ * центр глифа оказался на math axis — половине x-height над
+ * базовой линией.
  */
 OperatorObject* OperatorObject::instance()
 {
@@ -1004,9 +1126,28 @@ QSizeF OperatorObject::intrinsicSize(
 
     const QFontMetricsF fm(base_font);
 
+    if (symbol.isEmpty()) {
+        return QSizeF(0.0, 0.0);
+    }
+
+    QPainterPath glyph_path;
+    glyph_path.addText(0.0, 0.0, base_font, symbol);
+    const QRectF glyph = glyph_path.boundingRect();
+
+    const qreal math_axis = fm.xHeight() * 0.5;
+    const qreal half_height =
+        (glyph.bottom() - glyph.top()) / 2.0;
+
+    const qreal max_up = math_axis + half_height;
+    const qreal max_down = half_height - math_axis;
+    const qreal height = middleAlignedHeight(
+        max_up,
+        max_down,
+        base_font);
+
     return QSizeF(
         fm.horizontalAdvance(symbol),
-        fm.ascent());
+        height);
 }
 
 void OperatorObject::drawObject(
@@ -1034,8 +1175,10 @@ void OperatorObject::drawObject(
     const QRectF glyph = glyph_path.boundingRect();
 
     const qreal math_axis = fm.xHeight() * 0.5;
+    const qreal baseline =
+        middleAlignedBaseline(rect, base_font);
     const qreal baseline_y =
-        rect.bottom() - math_axis - glyph.center().y();
+        baseline - math_axis - glyph.center().y();
 
     painter->save();
     painter->setFont(base_font);
@@ -1222,6 +1365,19 @@ namespace MarkdownMathObjects
                         node.sep + 1,
                         node.end - 1);
 
+                /*
+                 * Вложенная дробь целиком помещается над базовой
+                 * линией (descent == 0), поэтому AlignMiddle ей не
+                 * нужен: он добавил бы лишний descent. Простым
+                 * дробям он нужен, чтобы свисающий знаменатель
+                 * входил в строку и перерисовывался при прокрутке.
+                 */
+                if (!containsNestedMath(num) &&
+                    !containsNestedMath(den)) {
+                    object_format.setVerticalAlignment(
+                        QTextCharFormat::AlignMiddle);
+                }
+
                 object_format.setObjectType(kFracObjectType);
                 object_format.setProperty(
                     kFracNumProperty,
@@ -1236,6 +1392,8 @@ namespace MarkdownMathObjects
                         node.begin + 1,
                         node.end - 1);
 
+                object_format.setVerticalAlignment(
+                    QTextCharFormat::AlignMiddle);
                 object_format.setObjectType(kSqrtObjectType);
                 object_format.setProperty(
                     kMathContentProperty,
@@ -1247,6 +1405,8 @@ namespace MarkdownMathObjects
                         node.begin + 1,
                         node.end - 1);
 
+                object_format.setVerticalAlignment(
+                    QTextCharFormat::AlignMiddle);
                 object_format.setObjectType(kHatObjectType);
                 object_format.setProperty(
                     kMathContentProperty,
@@ -1258,6 +1418,8 @@ namespace MarkdownMathObjects
                         node.begin + 1,
                         node.end - 1);
 
+                object_format.setVerticalAlignment(
+                    QTextCharFormat::AlignMiddle);
                 object_format.setObjectType(kOverlineObjectType);
                 object_format.setProperty(
                     kMathContentProperty,
@@ -1268,6 +1430,8 @@ namespace MarkdownMathObjects
                         node.begin + 1,
                         node.end - node.begin - 1);
 
+                object_format.setVerticalAlignment(
+                    QTextCharFormat::AlignMiddle);
                 object_format.setObjectType(kOpObjectType);
                 object_format.setProperty(
                     kMathContentProperty,

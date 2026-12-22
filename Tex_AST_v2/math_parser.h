@@ -17,12 +17,6 @@ private:
     const std::vector<Token>& tokens;
     size_t current = 0;
     std::vector<std::string> errors;
-
-    /*
-     * Истина, пока разбирается внутренность модуля |...|.
-     * Нужна, чтобы закрывающая вертикальная черта не принималась
-     * за начало неявного умножения.
-     */
     bool in_pipe_ = false;
 
     const Token& peek() const;
@@ -39,9 +33,22 @@ private:
     AstNodePtr parse_script();
     AstNodePtr parse_argument_list();
     AstNodePtr parse_atom();
+
+    // Specialized atom parsers
+    AstNodePtr parse_number();
+    AstNodePtr parse_identifier();
+    AstNodePtr parse_greek();
+    AstNodePtr parse_command();
+    AstNodePtr parse_parentheses();
+    AstNodePtr parse_brackets();
+    AstNodePtr parse_module();
+    AstNodePtr parse_braces();
+
+    bool expects_arg_in_brace(const std::string& name) const;
 };
 
 } // namespace math_ast
 
-#endif
+#endif // MATH_PARSER_H
+
 
