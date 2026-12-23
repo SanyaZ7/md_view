@@ -37,6 +37,8 @@
     <property name="title">
      <string>Файл</string>
     </property>
+    <addaction name="actionNew"/>
+    <addaction name="separator"/>
     <addaction name="actionOpen"/>
     <addaction name="actionSave"/>
     <addaction name="actionSaveAll"/>
@@ -79,13 +81,21 @@
     <string>Ctrl+Shift+Z</string>
    </property>
   </action>
-  <action name="actionOpen">
+  <action name="actionNew">
    <property name="text">
-    <string>Открыть</string>
+    <string>Создать</string>
    </property>
    <property name="shortcut">
-    <string>Ctrl+O</string>
+    <string>Ctrl+N</string>
    </property>
+  </action>
+  <action name="actionOpen">
+    <property name="text">
+      <string>Открыть</string>
+    </property>
+    <property name="shortcut">
+      <string>Ctrl+O</string>
+    </property>
   </action>
   <action name="actionSave">
    <property name="text">

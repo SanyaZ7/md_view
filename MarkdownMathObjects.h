@@ -197,5 +197,40 @@ private:
     OperatorObject();
 };
 
+/*
+ * Inline-объект окружений матриц и систем
+ * (\begin{pmatrix}...\end{pmatrix}, \begin{cases}...\end{cases},
+ * \begin{align}...\end{align} и т.п.): рисует сетку ячеек и
+ * разделители — круглые скобки у pmatrix, квадратные у bmatrix,
+ * фигурную скобку у cases, без разделителей у matrix/align.
+ *
+ * Содержимое (имя окружения, ячейки, разделители строк и ячеек)
+ * передаётся свойством kMathContentProperty в виде PUA-маркеров,
+ * которые генерирует math_renderer.
+ */
+class MatrixObject : public QObject, public QTextObjectInterface
+{
+    Q_OBJECT
+    Q_INTERFACES(QTextObjectInterface)
+
+public:
+    static MatrixObject* instance();
+
+    QSizeF intrinsicSize(
+        QTextDocument* document,
+        int posInDocument,
+        const QTextFormat& format) override;
+
+    void drawObject(
+        QPainter* painter,
+        const QRectF& rect,
+        QTextDocument* document,
+        int posInDocument,
+        const QTextFormat& format) override;
+
+private:
+    MatrixObject();
+};
+
 #endif // MARKDOWN_MATH_OBJECTS_H
 

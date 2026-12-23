@@ -65,8 +65,13 @@ AstNodePtr Parser::parse_multiplication() {
             result = std::make_unique<BinaryOperation>(op, std::move(result), std::move(right));
             continue;
         }
+        /*
+         * \end не может начинать неявное умножение: он закрывает
+         * окружение матрицы/системы, а не является операндом.
+         */
+        const bool command_operand = check(TokenKind::Command) && peek().text != "\\end";
         const bool starts_implicit = check(TokenKind::Number) || check(TokenKind::Identifier) ||
-            check(TokenKind::Greek) || check(TokenKind::Command) || check(TokenKind::LParen) ||
+            check(TokenKind::Greek) || command_operand || check(TokenKind::LParen) ||
             check(TokenKind::LBrace) || check(TokenKind::LBracket) || (check(TokenKind::Pipe) && !in_pipe_);
         if (!starts_implicit) break;
         AstNodePtr right = parse_unary();
@@ -162,6 +167,8 @@ AstNodePtr Parser::parse_command() {
     std::string name = peek().text; ++current;
     if (!name.empty() && name.front() == '\\') name.erase(0, 1);
 
+    if (name == "begin") return parse_environment();
+
     if (name == "frac") {
         if (!expect(TokenKind::LBrace, "ожидался числитель")) return nullptr;
         AstNodePtr num = parse_relation();
@@ -223,6 +230,134 @@ AstNodePtr Parser::parse_braces() {
     AstNodePtr res = parse_relation();
     if (!res || !expect(TokenKind::RBrace, "ожидалась закрывающая скобка")) return nullptr;
     return res;
+}
+
+/*
+ * \begin{env} ... \end{env}: матрицы и системы.
+ *
+ * Ячейки разделены "&" (TokenKind::Amp), строки — "\\ " (TokenKind::NewRow).
+ * parse_relation() не поглощает эти токены, поэтому они остаются
+ * текущими и завершают текущую ячейку/строку.
+ */
+AstNodePtr Parser::parse_environment() {
+    if (!expect(TokenKind::LBrace, "ожидалось имя окружения")) return nullptr;
+    if (!check(TokenKind::Identifier)) {
+        error("ожидалось имя окружения");
+        return nullptr;
+    }
+    const std::string env = peek().text;
+    ++current;
+    if (!expect(TokenKind::RBrace, "ожидалась закрывающая скобка имени окружения")) return nullptr;
+
+    static const std::vector<std::string> known = {
+        "matrix", "pmatrix", "bmatrix", "Bmatrix", "vmatrix", "cases", "aligned", "align", "array"
+    };
+    bool known_env = false;
+    for (const std::string& candidate : known) {
+        if (candidate == env) { known_env = true; break; }
+    }
+    if (!known_env) {
+        error("неизвестное окружение '" + env + "'");
+        return nullptr;
+    }
+
+    /*
+     * У array после имени окружения идёт обязательный аргумент со
+     * спецификацией колонок: \begin{array}{c|c}. Съедаем его
+     * сбалансированно и сохраняем, чтобы внешний слой мог нарисовать
+     * вертикальные линии.
+     */
+    std::string column_spec;
+    if (env == "array" && accept(TokenKind::LBrace)) {
+        int depth = 1;
+        while (depth > 0) {
+            if (check(TokenKind::End) || check(TokenKind::MathClose)) {
+                error("не закрыта спецификация колонок окружения 'array'");
+                return nullptr;
+            }
+            if (check(TokenKind::LBrace)) {
+                ++depth;
+            } else if (check(TokenKind::RBrace)) {
+                --depth;
+                if (depth == 0) {
+                    ++current;
+                    break;
+                }
+            }
+            column_spec += peek().text;
+            ++current;
+        }
+    }
+
+    std::vector<std::vector<AstNodePtr>> rows;
+    std::vector<AstNodePtr> row;
+    std::vector<int> hlines;
+
+    while (true) {
+        /*
+         * \hline — горизонтальная линия перед очередной строкой.
+         * Парсер её не строит, а запоминает позицию: внешний слой
+         * рисует линию между строками.
+         */
+        if (check(TokenKind::Command) && peek().text == "\\hline") {
+            ++current;
+            hlines.push_back(static_cast<int>(rows.size()));
+            continue;
+        }
+        if (check(TokenKind::Command) && peek().text == "\\end") {
+            ++current;
+            if (!expect(TokenKind::LBrace, "ожидалось имя окружения после \\end")) return nullptr;
+            if (!check(TokenKind::Identifier) || peek().text != env) {
+                error("ожидалось \\end{" + env + "}");
+                return nullptr;
+            }
+            ++current;
+            if (!expect(TokenKind::RBrace, "ожидалась закрывающая скобка")) return nullptr;
+            break;
+        }
+        if (check(TokenKind::End) || check(TokenKind::MathClose)) {
+            error("окружение '" + env + "' не закрыто");
+            return nullptr;
+        }
+
+        /*
+         * Ячейка может начинаться с "=" (align с `a &= b`): точка
+         * выравнивания стоит перед оператором. Префиксный "=" храним
+         * как UnaryOperation — renderer рисует его маркером оператора.
+         */
+        AstNodePtr cell;
+        if (check(TokenKind::Equal)) {
+            ++current;
+            AstNodePtr operand = parse_relation();
+            if (!operand) return nullptr;
+            cell = std::make_unique<UnaryOperation>('=', std::move(operand));
+        } else {
+            cell = parse_relation();
+        }
+        if (!cell) return nullptr;
+        row.push_back(std::move(cell));
+        if (accept(TokenKind::Amp)) continue;
+        if (accept(TokenKind::NewRow)) {
+            rows.push_back(std::move(row));
+            row.clear();
+            continue;
+        }
+        /*
+         * Ячейка закончилась без разделителя: дальше должен идти
+         * \end{...} (проверка на вершине цикла) либо некорректный
+         * токен, который parse_relation() разберёт как ещё одну
+         * ячейку или вернёт ошибку.
+         */
+        continue;
+    }
+
+    if (!row.empty()) rows.push_back(std::move(row));
+    if (rows.empty()) rows.push_back(std::vector<AstNodePtr>());
+    return std::make_unique<MatrixEnvironment>(
+        env,
+        std::move(rows),
+        std::move(column_spec),
+        std::move(hlines));
 }
 
 std::vector<AstNodePtr> Parser::parse_document() {

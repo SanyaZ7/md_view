@@ -42,7 +42,6 @@ std::vector<Token> Lexer::run() {
       } else {
         ++pos;
       }
-
       continue;
     }
 
@@ -52,21 +51,18 @@ std::vector<Token> Lexer::run() {
       pos += 2;
       continue;
     }
-
     if (math_mode == MathMode::Dollar && c == '$') {
       add(TokenKind::MathClose, "$", pos);
       math_mode = MathMode::None;
       ++pos;
       continue;
     }
-
     if (math_mode == MathMode::Brackets && starts_with(pos, "\\]")) {
       add(TokenKind::MathClose, "\\]", pos);
       math_mode = MathMode::None;
       pos += 2;
       continue;
     }
-
     if (math_mode == MathMode::Parentheses && starts_with(pos, "\\)")) {
       add(TokenKind::MathClose, "\\)", pos);
       math_mode = MathMode::None;
@@ -79,72 +75,70 @@ std::vector<Token> Lexer::run() {
       continue;
     }
 
-    if (std::isdigit(static_cast<unsigned char>(c)) || (c == '.' && pos + 1 < source.size() && std::isdigit(static_cast<unsigned char>(source[pos + 1])))) {
+    if (std::isdigit(static_cast<unsigned char>(c)) ||
+        (c == '.' && pos + 1 < source.size() && std::isdigit(static_cast<unsigned char>(source[pos + 1])))) {
       const size_t begin = pos;
       bool has_dot = false;
 
       while (pos < source.size()) {
         char current = source[pos];
-
-        if (std::isdigit(static_cast<unsigned char>(current))) {
-          ++pos;
-        } else if (current == '.' && !has_dot) {
+        if (std::isdigit(static_cast<unsigned char>(current))) ++pos;
+        else if (current == '.' && !has_dot) {
           has_dot = true;
           ++pos;
-        } else {
-          break;
-        }
+        } else break;
       }
 
       add(TokenKind::Number, source.substr(begin, pos - begin), begin);
-
       continue;
     }
 
     /*
-     * Идентификатор. Байты UTF-8 (>= 0x80) считаются буквами,
-     * чтобы кириллица и другие не-ASCII символы работали
+     * Идентификатор. Байты UTF-8 (>= 0x80) считаются буквами, чтобы кириллица и другие не-ASCII символы работали
      * в формулах (\text{скорость}).
      */
     if (std::isalpha(static_cast<unsigned char>(c)) || static_cast<unsigned char>(c) >= 0x80) {
       const size_t begin = pos;
-
-      while (pos < source.size() && (std::isalnum(static_cast<unsigned char>(source[pos])) || static_cast<unsigned char>(source[pos]) >= 0x80)) {
+      while (pos < source.size() &&
+             (std::isalnum(static_cast<unsigned char>(source[pos])) || static_cast<unsigned char>(source[pos]) >= 0x80)) {
         ++pos;
       }
-
       add(TokenKind::Identifier, source.substr(begin, pos - begin), begin);
-
       continue;
     }
 
     if (c == '\\') {
-      const size_t begin = pos;
-      ++pos;
-
+      const size_t begin = pos++;
       const size_t name_begin = pos;
 
-      while (pos < source.size() && (std::isalnum(static_cast<unsigned char>(source[pos])) || static_cast<unsigned char>(source[pos]) >= 0x80)) {
+      while (pos < source.size() &&
+             (std::isalnum(static_cast<unsigned char>(source[pos])) || static_cast<unsigned char>(source[pos]) >= 0x80)) {
         ++pos;
+      }
+
+      /*
+       * `\\` — перевод строки внутри окружений матриц и систем
+       * (\begin{pmatrix} a \\ b \end{pmatrix}).
+       */
+      if (name_begin == pos && pos < source.size() && source[pos] == '\\') {
+        add(TokenKind::NewRow, "\\\\", begin);
+        ++pos;
+        continue;
       }
 
       if (name_begin == pos) {
         /*
-         * Команды-пунктуация: \, \; \: \! (пробелы разной
-         * ширины) и экранированные фигурные скобки \{ \}.
+         * Команды-пунктуация: \, \; \: \! (пробелы разной ширины) и экранированные фигурные скобки \{ \}.
          * Имя такой команды — один символ.
          */
         if (pos < source.size()) {
           const char symbol = source[pos];
-
           if (symbol == ',' || symbol == ';' || symbol == ':' || symbol == '!' || symbol == '{' || symbol == '}') {
             add(TokenKind::Command, std::string("\\") + symbol, begin);
-
             ++pos;
             continue;
           }
         }
-
         error(begin, "после '\\' ожидалось имя символа");
         continue;
       }
@@ -152,34 +146,31 @@ std::vector<Token> Lexer::run() {
       const std::string name = source.substr(name_begin, pos - name_begin);
 
       /*
-       * \left, \right и \quad пока не создают
-       * отдельных AST-узлов.
-       *
-       * \left и \right будут проигнорированы,
-       * а следующий разделитель обработается
-       * обычным токеном.
-       *
+       * \left, \right и \quad пока не создают отдельных AST-узлов.
+       * \left и \right будут проигнорированы, а следующий разделитель обработается обычным токеном.
        * \quad также пока не отображается отдельно.
+       *
+       * Точка после \left или \right — пустой разделитель TeX
+       * (\right. в системах с aligned). Символа для неё нет,
+       * поэтому пропускаем её здесь, иначе лексер сообщит
+       * «неизвестный символ '.'».
        */
       if (name == "left" || name == "right") {
+        if (pos < source.size() && source[pos] == '.') ++pos;
         continue;
       }
 
       /*
-       * Специальные символы, которые parser уже
-       * умеет представлять как GreekSymbol.
+       * Специальные символы, которые parser уже умеет представлять как GreekSymbol.
        */
       if (name == "Psi" || name == "psi" || name == "hbar" || name == "partial" || name == "nabla") {
         add(TokenKind::Greek, "\\" + name, begin);
       } else {
         /*
-         * Остальные команды сохраняются как
-         * TokenKind::Command и обрабатываются
-         * parser-ом и renderer-ом.
+         * Остальные команды сохраняются как TokenKind::Command и обрабатываются parser-ом и renderer-ом.
          */
         add(TokenKind::Command, "\\" + name, begin);
       }
-
       continue;
     }
 
@@ -187,77 +178,25 @@ std::vector<Token> Lexer::run() {
     bool known = true;
 
     switch (c) {
-      case '+':
-        kind = TokenKind::Plus;
-        break;
-
-      case '-':
-        kind = TokenKind::Minus;
-        break;
-
-      case '*':
-        kind = TokenKind::Star;
-        break;
-
-      case '/':
-        kind = TokenKind::Slash;
-        break;
-
-      case '=':
-        kind = TokenKind::Equal;
-        break;
-
-      case '^':
-        kind = TokenKind::Caret;
-        break;
-
-      case '_':
-        kind = TokenKind::Underscore;
-        break;
-
-      case '(':
-        kind = TokenKind::LParen;
-        break;
-
-      case ')':
-        kind = TokenKind::RParen;
-        break;
-
-      case '{':
-        kind = TokenKind::LBrace;
-        break;
-
-      case '}':
-        kind = TokenKind::RBrace;
-        break;
-
-      case '[':
-        kind = TokenKind::LBracket;
-        break;
-
-      case ']':
-        kind = TokenKind::RBracket;
-        break;
-
-      case '|':
-        kind = TokenKind::Pipe;
-        break;
-
-      case ',':
-        kind = TokenKind::Comma;
-        break;
-
-      case '<':
-        kind = TokenKind::Less;
-        break;
-
-      case '>':
-        kind = TokenKind::Greater;
-        break;
-
-      default:
-        known = false;
-        break;
+      case '+': kind = TokenKind::Plus; break;
+      case '-': kind = TokenKind::Minus; break;
+      case '*': kind = TokenKind::Star; break;
+      case '/': kind = TokenKind::Slash; break;
+      case '=': kind = TokenKind::Equal; break;
+      case '^': kind = TokenKind::Caret; break;
+      case '_': kind = TokenKind::Underscore; break;
+      case '(': kind = TokenKind::LParen; break;
+      case ')': kind = TokenKind::RParen; break;
+      case '{': kind = TokenKind::LBrace; break;
+      case '}': kind = TokenKind::RBrace; break;
+      case '[': kind = TokenKind::LBracket; break;
+      case ']': kind = TokenKind::RBracket; break;
+      case '|': kind = TokenKind::Pipe; break;
+      case ',': kind = TokenKind::Comma; break;
+      case '<': kind = TokenKind::Less; break;
+      case '>': kind = TokenKind::Greater; break;
+      case '&': kind = TokenKind::Amp; break;
+      default: known = false; break;
     }
 
     if (known) {
@@ -269,15 +208,12 @@ std::vector<Token> Lexer::run() {
     }
   }
 
-  if (math_mode != MathMode::None) {
-    error(source.size(), "формула не закрыта");
-  }
-
+  if (math_mode != MathMode::None) error(source.size(), "формула не закрыта");
   tokens.push_back({TokenKind::End, "", source.size()});
-
   return tokens;
 }
 
 const std::vector<std::string>& Lexer::get_errors() const { return errors; }
 
 }  // namespace math_ast
+

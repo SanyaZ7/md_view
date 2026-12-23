@@ -113,6 +113,8 @@ MainWindow::MainWindow(QWidget *parent)
     connect(ui->actionRedo, &QAction::triggered,
             this, &MainWindow::redoCurrentTab);
 
+    connect(ui->actionNew, &QAction::triggered,
+            this, &MainWindow::newTab);
     connect(ui->actionOpen, &QAction::triggered,
             this, &MainWindow::openFile);
     connect(ui->actionClose, &QAction::triggered,
@@ -203,6 +205,25 @@ int MainWindow::findTabForFile(const QString &filePath) const
     }
 
     return -1;
+}
+
+void MainWindow::newTab()
+{
+    EditorWidget *editor = new EditorWidget(this);
+    editor->applySettings(m_settings);
+
+    const int index = ui->tabWidget->addTab(editor, tr("Без имени"));
+    ui->tabWidget->setCurrentIndex(index);
+
+    connect(editor, &EditorWidget::textChangedFlag,
+            this, &MainWindow::onEditorTextChanged);
+    connect(editor->editor()->document(), &QTextDocument::undoAvailable,
+            this, &MainWindow::updateUndoRedoActions);
+    connect(editor->editor()->document(), &QTextDocument::redoAvailable,
+            this, &MainWindow::updateUndoRedoActions);
+
+    updateStatusBar();
+    updateUndoRedoActions();
 }
 
 void MainWindow::openFile()
@@ -402,7 +423,8 @@ void MainWindow::updateStatusBar()
 
     EditorWidget *editor = qobject_cast<EditorWidget*>(ui->tabWidget->widget(index));
     if (editor) {
-        ui->statusbar->showMessage(editor->filePath());
+        const QString path = editor->filePath();
+        ui->statusbar->showMessage(path.isEmpty() ? tr("Без имени") : path);
     }
 }
 

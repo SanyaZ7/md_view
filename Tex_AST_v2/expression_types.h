@@ -33,7 +33,9 @@ enum class TokenKind {
     Pipe,
     Comma,
     Less,
-    Greater
+    Greater,
+    Amp,
+    NewRow
 };
 
 
@@ -69,6 +71,8 @@ inline const char* token_name(TokenKind kind) {
         case TokenKind::Comma: return ",";
         case TokenKind::Less: return "<";
         case TokenKind::Greater: return ">";
+        case TokenKind::Amp: return "&";
+        case TokenKind::NewRow: return "\\\\";
         default: return "неизвестный токен";
     }
 }
@@ -217,6 +221,53 @@ struct Subscript final : AstNode {
         out << '_';
         index->print(out);
         out << ')';
+    }
+};
+
+/*
+ * Окружение матриц и систем: \begin{pmatrix}...\end{pmatrix},
+ * \begin{cases}...\end{cases}, \begin{align}...\end{align} и т.п.
+ *
+ * rows — строки; каждая строка — ячейки, разделённые "&".
+ * env хранит имя окружения без аргументов, чтобы renderer
+ * мог выбрать разделители (скобки, фигурная скобка, ничего).
+ */
+struct MatrixEnvironment final : AstNode {
+    std::string env;
+    /*
+     * Спецификация колонок окружения array (\begin{array}{c|c}).
+     * Для остальных окружений пустая.
+     */
+    std::string column_spec;
+    /*
+     * Индексы строк, перед которыми стоит \hline. Хранится индекс
+     * строки в rows: 0 — линия перед первой строкой, rows.size() —
+     * линия после последней.
+     */
+    std::vector<int> hlines;
+    std::vector<std::vector<AstNodePtr>> rows;
+
+    MatrixEnvironment(
+        std::string env,
+        std::vector<std::vector<AstNodePtr>> rows,
+        std::string column_spec = std::string(),
+        std::vector<int> hlines = std::vector<int>())
+        : env(std::move(env)),
+          column_spec(std::move(column_spec)),
+          hlines(std::move(hlines)),
+          rows(std::move(rows)) {}
+
+    void print(std::ostream& out) const override {
+        out << "\\begin{" << env << '}';
+        if (!column_spec.empty()) out << '{' << column_spec << '}';
+        for (const auto& row : rows) {
+            out << " | ";
+            for (const auto& cell : row) {
+                if (cell) cell->print(out);
+                out << ' ';
+            }
+        }
+        out << "\\end{" << env << '}';
     }
 };
 

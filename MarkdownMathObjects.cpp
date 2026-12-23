@@ -17,9 +17,11 @@
 #include <QTextObject>
 #include <QTextOption>
 #include <QLineF>
+#include <QStringList>
 
 #include <algorithm>
 #include <memory>
+#include <vector>
 
 /*
  * Маркеры дроби из Private Use Area, которые генерирует
@@ -72,6 +74,20 @@ static const QChar kOpEnd(QChar(0xE041));
 static const QChar kOverlineBegin(QChar(0xE050));
 static const QChar kOverlineEnd(QChar(0xE051));
 
+/*
+ * Маркеры окружений матриц и систем:
+ *   U+E060 <имя окружения> U+E064 <ячейка> [U+E063 <ячейка>]*
+ *           [U+E062 <строка>]* U+E061
+ */
+static const QChar kMatrixBegin(QChar(0xE060));
+static const QChar kMatrixEnd(QChar(0xE061));
+static const QChar kMatrixRowSep(QChar(0xE062));
+static const QChar kMatrixCellSep(QChar(0xE063));
+static const QChar kMatrixNameEnd(QChar(0xE064));
+/* U+E065 открывает спецификацию колонок array (c|c), U+E066 — \hline. */
+static const QChar kMatrixSpecBegin(QChar(0xE065));
+static const QChar kMatrixHline(QChar(0xE066));
+
 static const int kSqrtObjectType = QTextFormat::UserObject + 2;
 static const int kHatObjectType = QTextFormat::UserObject + 3;
 static const int kOpObjectType = QTextFormat::UserObject + 5;
@@ -81,6 +97,16 @@ static const int kOpObjectType = QTextFormat::UserObject + 5;
  * \overline использует следующий свободный тип.
  */
 static const int kOverlineObjectType = QTextFormat::UserObject + 6;
+static const int kMatrixObjectType = QTextFormat::UserObject + 7;
+
+/*
+ * Геометрия сетки матриц: отступы между ячейками и зазор, на который
+ * разделители (скобки) выступают за сетку.
+ */
+static const qreal kMatrixHPad = 8.0;
+static const qreal kMatrixVPad = 3.0;
+static const qreal kMatrixDelimPad = 5.0;
+static const qreal kMatrixDelimGap = 4.0;
 
 /*
  * True, если часть дроби (числитель/знаменатель) сама содержит
@@ -1188,6 +1214,495 @@ void OperatorObject::drawObject(
     painter->restore();
 }
 
+/*
+ * Inline-объект окружений матриц и систем.
+ *
+ * Содержимое между маркерами U+E060/U+E061 имеет вид:
+ *
+ *   <имя окружения> U+E064 <ячейка> [U+E063 <ячейка>]* [U+E062 ...]*
+ *
+ * Каждая ячейка — HTML-фрагмент, который отрисовывается своим
+ * мини-документом (вложенные \frac, \sqrt и т.п. работают штатно).
+ * Матрица центрируется на математической оси строки, как в TeX;
+ * разделители рисуются глифами шрифта, растянутыми по высоте сетки.
+ */
+MatrixObject* MatrixObject::instance()
+{
+    static MatrixObject object;
+    return &object;
+}
+
+MatrixObject::MatrixObject() = default;
+
+/*
+ * Одна ячейка матрицы: мини-документ с её содержимым и размер.
+ */
+namespace {
+
+struct MatrixCell {
+    std::unique_ptr<QTextDocument> document;
+    QSizeF size;
+};
+
+/*
+ * Имя окружения матрицы: только латинские буквы.
+ *
+ * Содержимое объекта извлекается из HTML документа (extractHtmlFragment),
+ * поэтому перед именем может попасть HTML-обёртка, навязанная CSS
+ * (например, <span style="font-family:..."> от .math-block). Имя
+ * окружения по разметке не определяется надёжно, поэтому выбираем
+ * из содержимого самый длинный токен из [A-Za-z]+ и сравниваем его
+ * с известными именами.
+ */
+QString matrixEnvName(const QString& raw)
+{
+    static const QStringList known = {
+        QStringLiteral("matrix"), QStringLiteral("pmatrix"),
+        QStringLiteral("bmatrix"), QStringLiteral("Bmatrix"),
+        QStringLiteral("vmatrix"), QStringLiteral("cases"),
+        QStringLiteral("aligned"), QStringLiteral("align"),
+        QStringLiteral("array")
+    };
+
+    QString best;
+
+    auto is_latin_letter = [](const QChar& symbol) {
+        return symbol.isLetter() && symbol.unicode() < 0x80;
+    };
+
+    for (int i = 0; i < raw.size(); ++i) {
+        if (!is_latin_letter(raw.at(i))) {
+            continue;
+        }
+
+        int end = i;
+        while (end < raw.size() && is_latin_letter(raw.at(end))) {
+            ++end;
+        }
+
+        const QString token = raw.mid(i, end - i);
+
+        if (known.contains(token) && token.size() > best.size()) {
+            best = token;
+        }
+
+        i = end - 1;
+    }
+
+    return best;
+}
+
+/*
+ * Полная раскладка матрицы: ячейки, ширины колонок, высоты строк,
+ * размеры сетки и разделителей. Строится один раз и используется
+ * и в intrinsicSize(), и в drawObject(), чтобы измерение и
+ * отрисовка не разъезжались.
+ */
+struct MatrixLayout {
+    QString env;
+    QString left_delim;
+    QString right_delim;
+    /* Спецификация колонок array (например, "c|c"). */
+    QString column_spec;
+    /* Границы колонок, по которым рисуются вертикальные линии. */
+    QList<int> vlines;
+    /* Индексы строк, перед которыми рисуется горизонтальная линия (\hline). */
+    QList<int> hlines;
+    /*
+     * std::vector, а не QList: MatrixCell владеет мини-документом
+     * через unique_ptr и не копируется, а QList::append() в Qt6
+     * требует копируемость элементов.
+     */
+    std::vector<std::vector<MatrixCell>> rows;
+    QList<qreal> col_widths;
+    QList<qreal> row_heights;
+    qreal grid_width = 0.0;
+    qreal grid_height = 0.0;
+    qreal delim_height = 0.0;
+    qreal left_width = 0.0;
+    qreal right_width = 0.0;
+    qreal total_width = 0.0;
+    qreal total_height = 0.0;
+};
+
+/*
+ * Разделители по имени окружения: пустая строка — разделителя нет.
+ */
+void matrixDelimiters(const QString& env, QString* left, QString* right)
+{
+    if (env == QStringLiteral("pmatrix")) {
+        *left = QStringLiteral("(");
+        *right = QStringLiteral(")");
+    } else if (env == QStringLiteral("bmatrix")) {
+        *left = QStringLiteral("[");
+        *right = QStringLiteral("]");
+    } else if (env == QStringLiteral("Bmatrix")) {
+        *left = QStringLiteral("{");
+        *right = QStringLiteral("}");
+    } else if (env == QStringLiteral("vmatrix")) {
+        *left = QStringLiteral("|");
+        *right = QStringLiteral("|");
+    } else if (env == QStringLiteral("cases")) {
+        *left = QStringLiteral("{");
+        right->clear();
+    } else {
+        left->clear();
+        right->clear();
+    }
+}
+
+/*
+ * Разбирает содержимое объекта и строит мини-документы ячеек.
+ */
+MatrixLayout buildMatrixLayout(
+    const QString& content,
+    const QFont& base_font)
+{
+    MatrixLayout layout;
+
+    const int name_end = content.indexOf(kMatrixNameEnd);
+    if (name_end < 0) {
+        return layout;
+    }
+
+    /*
+     * Перед kMatrixNameEnd может идти спецификация колонок array,
+     * отделённая маркером kMatrixSpecBegin: <env><E065><spec>.
+     */
+    const QString header = content.left(name_end);
+    const int spec_pos = header.indexOf(kMatrixSpecBegin);
+    QString env_part = header;
+    if (spec_pos >= 0) {
+        layout.column_spec = header.mid(spec_pos + 1);
+        env_part = header.left(spec_pos);
+    }
+
+    layout.env = matrixEnvName(env_part);
+    matrixDelimiters(layout.env, &layout.left_delim, &layout.right_delim);
+
+    /*
+     * Вертикальные линии array: каждая '|' в спецификации задаёт
+     * границу перед очередной колонкой. Содержимое {...} (ширина
+     * колонки в p{...}) пропускается.
+     */
+    if (layout.env == QStringLiteral("array")) {
+        int columns_seen = 0;
+        bool in_braces = false;
+        for (const QChar& symbol : layout.column_spec) {
+            if (symbol == QLatin1Char('{')) {
+                in_braces = true;
+            } else if (symbol == QLatin1Char('}')) {
+                in_braces = false;
+            } else if (!in_braces) {
+                if (symbol == QLatin1Char('|')) {
+                    layout.vlines.append(columns_seen);
+                } else if (symbol == QLatin1Char('c') ||
+                           symbol == QLatin1Char('l') ||
+                           symbol == QLatin1Char('r') ||
+                           symbol == QLatin1Char('p') ||
+                           symbol == QLatin1Char('m') ||
+                           symbol == QLatin1Char('b') ||
+                           symbol == QLatin1Char('X')) {
+                    ++columns_seen;
+                }
+            }
+        }
+    }
+
+    const QString body = content.mid(name_end + 1);
+    const QStringList row_strings = body.split(kMatrixRowSep);
+
+    for (int row_index = 0; row_index < row_strings.size(); ++row_index) {
+        QString row_string = row_strings.at(row_index);
+
+        /* Отметка \hline в начале строки и (для последней) в конце. */
+        if (row_string.startsWith(kMatrixHline)) {
+            row_string.remove(0, 1);
+            layout.hlines.append(row_index);
+        }
+        if (!row_string.isEmpty() && row_string.endsWith(kMatrixHline)) {
+            row_string.chop(1);
+            layout.hlines.append(row_index + 1);
+        }
+
+        std::vector<MatrixCell> row;
+        const QStringList cell_strings = row_string.split(kMatrixCellSep);
+
+        for (const QString& cell_string : cell_strings) {
+            MatrixCell cell;
+
+            if (!cell_string.trimmed().isEmpty()) {
+                cell.document.reset(
+                    FractionObject::makePartDocument(
+                        cell_string,
+                        base_font));
+                cell.document->setTextWidth(-1.0);
+                cell.size =
+                    cell.document->documentLayout()->documentSize();
+            }
+
+            row.push_back(std::move(cell));
+        }
+
+        layout.rows.push_back(std::move(row));
+    }
+
+    if (layout.rows.empty()) {
+        return layout;
+    }
+
+    const int cols =
+        std::max_element(
+            layout.rows.begin(),
+            layout.rows.end(),
+            [](const std::vector<MatrixCell>& a, const std::vector<MatrixCell>& b) {
+                return a.size() < b.size();
+            })
+            ->size();
+
+    for (int c = 0; c < cols; ++c) {
+        qreal width = 0.0;
+        for (const std::vector<MatrixCell>& row : layout.rows) {
+            if (c < static_cast<int>(row.size())) {
+                width = qMax(width, row[c].size.width());
+            }
+        }
+        layout.col_widths.append(width);
+    }
+
+    for (const std::vector<MatrixCell>& row : layout.rows) {
+        qreal height = 0.0;
+        for (const MatrixCell& cell : row) {
+            height = qMax(height, cell.size.height());
+        }
+        layout.row_heights.append(height);
+    }
+
+    for (qreal width : layout.col_widths) {
+        layout.grid_width += width;
+    }
+    layout.grid_width +=
+        kMatrixHPad * qMax(0, cols - 1);
+
+    for (qreal height : layout.row_heights) {
+        layout.grid_height += height;
+    }
+    layout.grid_height +=
+        kMatrixVPad *
+        qMax(0, static_cast<int>(layout.rows.size()) - 1);
+
+    const QFontMetricsF fm(base_font);
+
+    layout.delim_height = layout.grid_height + 2.0 * kMatrixDelimPad;
+
+    if (!layout.left_delim.isEmpty()) {
+        layout.left_width =
+            fm.horizontalAdvance(layout.left_delim);
+    }
+    if (!layout.right_delim.isEmpty()) {
+        layout.right_width =
+            fm.horizontalAdvance(layout.right_delim);
+    }
+
+    layout.total_width = layout.grid_width;
+    if (!layout.left_delim.isEmpty()) {
+        layout.total_width += layout.left_width + kMatrixDelimGap;
+    }
+    if (!layout.right_delim.isEmpty()) {
+        layout.total_width += layout.right_width + kMatrixDelimGap;
+    }
+
+    layout.total_height =
+        qMax(layout.grid_height, layout.delim_height);
+
+    return layout;
+}
+
+/*
+ * Рисует глиф-разделитель, растянутый по высоте height и
+ * центрированный по centerY. Растягивается только по вертикали,
+ * поэтому толщина штриха горизонтальных частей сохраняется.
+ */
+void drawScaledGlyph(
+    QPainter* painter,
+    const QString& glyph,
+    const QFont& font,
+    qreal x,
+    qreal center_y,
+    qreal height)
+{
+    QPainterPath path;
+    path.addText(0.0, 0.0, font, glyph);
+    const QRectF bbox = path.boundingRect();
+
+    if (bbox.height() <= 0.0) {
+        return;
+    }
+
+    painter->save();
+    painter->translate(x, center_y);
+    painter->scale(1.0, height / bbox.height());
+    painter->drawText(
+        QPointF(0.0, -bbox.center().y()),
+        glyph);
+    painter->restore();
+}
+
+} // namespace
+
+QSizeF MatrixObject::intrinsicSize(
+    QTextDocument* document,
+    int,
+    const QTextFormat& format)
+{
+    const QString content =
+        format.property(kMathContentProperty).toString();
+
+    const QFont base_font = mathBaseFont(format, document);
+
+    const MatrixLayout layout =
+        buildMatrixLayout(content, base_font);
+
+    if (layout.rows.empty()) {
+        return QSizeF(0.0, 0.0);
+    }
+
+    /*
+     * Матрица центрируется на математической оси: половина
+     * высоты над ней, половина под ней.
+     */
+    const QFontMetricsF fm(base_font);
+    const qreal math_axis = fm.xHeight() * 0.5;
+
+    const qreal height = middleAlignedHeight(
+        layout.total_height / 2.0 + math_axis,
+        qMax(0.0, layout.total_height / 2.0 - math_axis),
+        base_font);
+
+    return QSizeF(layout.total_width, height);
+}
+
+void MatrixObject::drawObject(
+    QPainter* painter,
+    const QRectF& rect,
+    QTextDocument* document,
+    int,
+    const QTextFormat& format)
+{
+    const QString content =
+        format.property(kMathContentProperty).toString();
+
+    const QFont base_font = mathBaseFont(format, document);
+
+    const MatrixLayout layout =
+        buildMatrixLayout(content, base_font);
+
+    if (layout.rows.empty()) {
+        return;
+    }
+
+    const QFontMetricsF fm(base_font);
+    const qreal math_axis = fm.xHeight() * 0.5;
+
+    const qreal baseline = middleAlignedBaseline(rect, base_font);
+    const qreal center_y = baseline - math_axis;
+    const qreal grid_top = center_y - layout.grid_height / 2.0;
+
+    painter->save();
+    painter->setRenderHint(QPainter::Antialiasing, true);
+    painter->setPen(QPen(painter->pen().color(), 1.2));
+
+    qreal x = rect.left();
+
+    if (!layout.left_delim.isEmpty()) {
+        drawScaledGlyph(
+            painter,
+            layout.left_delim,
+            base_font,
+            x,
+            center_y,
+            layout.delim_height);
+        x += layout.left_width + kMatrixDelimGap;
+    }
+
+    const qreal grid_left = x;
+    const int cols = static_cast<int>(layout.col_widths.size());
+
+    /*
+     * Линии array (\hline и вертикальные из c|c) рисуются под
+     * ячейками, как в TeX.
+     */
+    for (int boundary : layout.vlines) {
+        qreal line_x = grid_left;
+        if (boundary == cols) {
+            line_x = grid_left + layout.grid_width;
+        } else if (boundary > 0 && boundary < cols) {
+            for (int c = 0; c < boundary; ++c) {
+                line_x += layout.col_widths.at(c);
+            }
+            line_x += kMatrixHPad * (boundary - 1) + kMatrixHPad / 2.0;
+        }
+        painter->drawLine(
+            QPointF(line_x, grid_top),
+            QPointF(line_x, grid_top + layout.grid_height));
+    }
+
+    const int row_count = static_cast<int>(layout.rows.size());
+    for (int line_row : layout.hlines) {
+        qreal line_y = grid_top + layout.grid_height;
+        if (line_row == 0) {
+            line_y = grid_top;
+        } else if (line_row > 0 && line_row < row_count) {
+            line_y = grid_top;
+            for (int r = 0; r < line_row; ++r) {
+                line_y += layout.row_heights.at(r) + kMatrixVPad;
+            }
+            line_y -= kMatrixVPad / 2.0;
+        }
+        painter->drawLine(
+            QPointF(grid_left, line_y),
+            QPointF(grid_left + layout.grid_width, line_y));
+    }
+
+    qreal row_y = grid_top;
+    for (int r = 0; r < static_cast<int>(layout.rows.size()); ++r) {
+        const std::vector<MatrixCell>& row = layout.rows[r];
+        const qreal row_height = layout.row_heights.at(r);
+
+        qreal cell_x = x;
+        for (int c = 0; c < static_cast<int>(row.size()); ++c) {
+            const MatrixCell& cell = row[c];
+
+            if (cell.document) {
+                painter->save();
+                painter->translate(
+                    cell_x + (layout.col_widths.at(c) - cell.size.width()) / 2.0,
+                    row_y + (row_height - cell.size.height()) / 2.0);
+                FractionObject::paintDocument(
+                    painter,
+                    cell.document.get());
+                painter->restore();
+            }
+
+            cell_x += layout.col_widths.at(c) + kMatrixHPad;
+        }
+
+        row_y += row_height + kMatrixVPad;
+    }
+
+    if (!layout.right_delim.isEmpty()) {
+        drawScaledGlyph(
+            painter,
+            layout.right_delim,
+            base_font,
+            rect.right() - layout.right_width,
+            center_y,
+            layout.delim_height);
+    }
+
+    painter->restore();
+}
+
 namespace MarkdownMathObjects
 {
     void registerHandlers(QTextDocument* document)
@@ -1215,6 +1730,10 @@ namespace MarkdownMathObjects
         document->documentLayout()->registerHandler(
             kOverlineObjectType,
             OverlineObject::instance());
+
+        document->documentLayout()->registerHandler(
+            kMatrixObjectType,
+            MatrixObject::instance());
     }
 
     void installObjects(QTextDocument* document)
@@ -1234,7 +1753,8 @@ namespace MarkdownMathObjects
             SqrtType = 1,
             HatType = 2,
             OpType = 3,
-            OverlineType = 4
+            OverlineType = 4,
+            MatrixType = 5
         };
 
         struct MathNode {
@@ -1260,14 +1780,16 @@ namespace MarkdownMathObjects
                 symbol == kSqrtBegin ||
                 symbol == kHatBegin ||
                 symbol == kOpBegin ||
-                symbol == kOverlineBegin;
+                symbol == kOverlineBegin ||
+                symbol == kMatrixBegin;
 
             const bool is_close =
                 symbol == kFracEnd ||
                 symbol == kSqrtEnd ||
                 symbol == kHatEnd ||
                 symbol == kOpEnd ||
-                symbol == kOverlineEnd;
+                symbol == kOverlineEnd ||
+                symbol == kMatrixEnd;
 
             if (is_open) {
                 if (depth == 0) {
@@ -1282,7 +1804,9 @@ namespace MarkdownMathObjects
                                           ? HatType
                                           : (symbol == kOverlineBegin
                                                  ? OverlineType
-                                                 : OpType)));
+                                                 : (symbol == kMatrixBegin
+                                                        ? MatrixType
+                                                        : OpType))));
                     frac_depth = 0;
                 }
 
@@ -1424,6 +1948,24 @@ namespace MarkdownMathObjects
                 object_format.setProperty(
                     kMathContentProperty,
                     argument);
+            } else if (node.type == MatrixType) {
+                /*
+                 * Всё содержимое (имя окружения, ячейки, PUA-разделители
+                 * строк и ячеек) передаётся объекту как есть: MatrixObject
+                 * разбирает его сам в buildMatrixLayout().
+                 */
+                const QString matrix_content =
+                    extractHtmlFragment(
+                        document,
+                        node.begin + 1,
+                        node.end - 1);
+
+                object_format.setVerticalAlignment(
+                    QTextCharFormat::AlignMiddle);
+                object_format.setObjectType(kMatrixObjectType);
+                object_format.setProperty(
+                    kMathContentProperty,
+                    matrix_content);
             } else if (node.type == OpType) {
                 const QString symbol =
                     plain.mid(

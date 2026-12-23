@@ -43,6 +43,7 @@ private:
     AstNodePtr parse_brackets();
     AstNodePtr parse_module();
     AstNodePtr parse_braces();
+    AstNodePtr parse_environment();
 
     bool expects_arg_in_brace(const std::string& name) const;
 };

@@ -38,6 +38,7 @@ protected:
     void dropEvent(QDropEvent *event) override;
 
 private slots:
+    void newTab();
     void openFile();
     void closeTab(int index = -1);
     void showSettings();

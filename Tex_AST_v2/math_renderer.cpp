@@ -225,6 +225,8 @@ static inline std::string greek_symbol(const std::string& name) {
  * Команды, которые являются одиночными символами и не имеют аргументов.
  */
 static inline std::string command_symbol(const std::string& name) {
+    if (name == "{") return "{";
+    if (name == "}") return "}";
     if (name == "cdot")  return "·";
     if (name == "times") return "×";
     if (name == "pm")    return "±";
@@ -376,6 +378,8 @@ static inline bool is_tight_pair(const AstNode& left_node, const AstNode& right_
     if (ends_with_space_command(left_node)) return true;
 
     if (const CommandNode* command = dynamic_cast<const CommandNode*>(&left_node)) {
+        /* \{ перед матрицей (система с \left\{ \begin{aligned}) пишется слитно. */
+        if (command->name == "{" || command->name == "}") return true;
         if (!is_operator_name(command->name)) return false;
         const Group* group = dynamic_cast<const Group*>(&right_node);
         return group != nullptr && group->open == "(";
@@ -543,6 +547,13 @@ static inline std::string render_node(const AstNode& node) {
      * Унарный плюс или минус.
      */
     if (const UnaryOperation* unary = dynamic_cast<const UnaryOperation*>(&node)) {
+        /*
+         * Префиксный "=" (точка выравнивания в align `a &= b`) рисуется
+         * с обычным отступом оператора, чтобы не прижиматься к операнду.
+         */
+        if (unary->operation == '=') {
+            return "<span class=\"math-op\"> " + axis_operator_marker("=") + " </span>" + render_node(*unary->operand);
+        }
         return axis_operator_marker(std::string(1, unary->operation)) + render_node(*unary->operand);
     }
 
@@ -634,6 +645,54 @@ static inline std::string render_node(const AstNode& node) {
      */
     if (const Subscript* subscript = dynamic_cast<const Subscript*>(&node)) {
         return render_node(*subscript->base) + "<sub>" + render_node(*subscript->index) + "</sub>";
+    }
+
+    /*
+     * Окружения матриц и систем передаются внешнему слою маркерной
+     * последовательностью PUA:
+     *
+     *   U+E060 <имя окружения> U+E064 <ячейка> [U+E063 <ячейка>]*
+     *           [U+E062 <строка>]* U+E061
+     *
+     * U+E062 разделяет строки, U+E063 — ячейки внутри строки.
+     * MarkdownMathObjects превращает последовательность в inline-объект
+     * MatrixObject, который рисует сетку ячеек и разделители
+     * (скобки у pmatrix, квадратные у bmatrix, фигурная у cases).
+     */
+    if (const MatrixEnvironment* matrix = dynamic_cast<const MatrixEnvironment*>(&node)) {
+        /*
+         * U+E065 открывает спецификацию колонок array (c|c) перед
+         * общим разделителем U+E064. U+E066 — отметка \hline в начале
+         * строки (или после последней строки). Внешний слой рисует по
+         * ним вертикальные и горизонтальные линии.
+         */
+        std::string result = encode_pua_marker(0xE060) + escape_html(matrix->env);
+        if (!matrix->column_spec.empty()) {
+            result += encode_pua_marker(0xE065) + escape_html(matrix->column_spec);
+        }
+        result += encode_pua_marker(0xE064);
+
+        auto has_hline = [matrix](std::size_t row_index) {
+            for (int index : matrix->hlines) {
+                if (index == static_cast<int>(row_index)) return true;
+            }
+            return false;
+        };
+
+        for (std::size_t r = 0; r < matrix->rows.size(); ++r) {
+            if (r != 0) result += encode_pua_marker(0xE062);
+            if (has_hline(r)) result += encode_pua_marker(0xE066);
+
+            const std::vector<AstNodePtr>& row = matrix->rows[r];
+            for (std::size_t c = 0; c < row.size(); ++c) {
+                if (c != 0) result += encode_pua_marker(0xE063);
+                if (row[c]) result += render_node(*row[c]);
+            }
+        }
+
+        if (has_hline(matrix->rows.size())) result += encode_pua_marker(0xE066);
+
+        return result + encode_pua_marker(0xE061);
     }
 
     return escape_html(node.to_string());
