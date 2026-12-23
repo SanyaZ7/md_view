@@ -12,6 +12,7 @@
 #include <QApplication>
 #include <QContextMenuEvent>
 #include <QDesktopServices>
+#include <QGraphicsItem>
 #include <QGraphicsScene>
 #include <QGraphicsTextItem>
 #include <QMenu>
@@ -34,6 +35,12 @@ MarkdownGraphicsView::MarkdownGraphicsView(QWidget* parent)
     setScene(new QGraphicsScene(this));
     setRenderHint(QPainter::Antialiasing, false);
     setRenderHint(QPainter::TextAntialiasing, true);
+    /*
+     * Без этого флага QGraphicsView не сохраняет painter state перед
+     * отрисовкой элементов — небольшая, но бесплатная экономия при
+     * прокрутке.
+     */
+    setOptimizationFlag(QGraphicsView::DontSavePainterState, true);
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     setAlignment(Qt::AlignLeft | Qt::AlignTop);
@@ -140,6 +147,17 @@ void MarkdownGraphicsView::render_document()
     QGraphicsTextItem* item = new QGraphicsTextItem();
 
     text_item_ = item;
+
+    /*
+     * Ключевая оптимизация прокрутки: по умолчанию QGraphicsItem не
+     * использует расширенный style option, и exposedRect в
+     * QGraphicsTextItem::paint равен всему boundingRect() документа.
+     * Тогда QTextDocumentLayout на каждую перерисовку обходит и рисует
+     * весь документ, а не только видимую область. Флаг передаёт
+     * реальный exposedRect (регион перерисовки), поэтому при скролле
+     * раскладывается и рисуется только попавший в него фрагмент.
+     */
+    item->setFlag(QGraphicsItem::ItemUsesExtendedStyleOption, true);
 
     item->setFont(text_font_);
     item->setOpenExternalLinks(false);
