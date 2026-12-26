@@ -19,7 +19,24 @@ set(CMAKE_CXX_STANDARD 11)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-find_package(QT NAMES Qt6 Qt5 COMPONENTS Widgets REQUIRED)
+# ============================================================
+# Выбор магистральной версии Qt
+#
+# По умолчанию используется Qt6. Чтобы собрать под Qt5,
+# передайте -DFORCE_QT5=ON (например, из соответствующей цели
+# Qt Creator). В этом случае ищется именно Qt5, и если его нет —
+# конфигурация завершается с понятной ошибкой, а не тихо
+# откатывается на Qt6.
+# ============================================================
+
+option(FORCE_QT5 "Использовать Qt5 вместо Qt6" OFF)
+
+if(FORCE_QT5)
+    find_package(QT NAMES Qt5 COMPONENTS Widgets REQUIRED)
+else()
+    find_package(QT NAMES Qt6 Qt5 COMPONENTS Widgets REQUIRED)
+endif()
+
 find_package(Qt${QT_VERSION_MAJOR} COMPONENTS Widgets REQUIRED)
 find_package(Qt${QT_VERSION_MAJOR} OPTIONAL_COMPONENTS Svg)
 

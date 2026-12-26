@@ -9,6 +9,7 @@
 #include <QString>
 
 #include <string>
+#include <utility>
 #include <vector>
 
 class QContextMenuEvent;
@@ -72,6 +73,11 @@ private:
     void render_document();
 
     struct SourceAnchor {
+        /* См. комментарий к CopyButton: конструктор нужен для
+         * push_back({...}) при сборке под Qt5 (C++11). */
+        SourceAnchor(int l, qreal anchor_y)
+            : line(l), y(anchor_y) {}
+
         int line = -1;
         qreal y = 0.0;
     };
@@ -107,6 +113,16 @@ private:
     void applyTabStopDistanceToCodeBlocks();
 
     struct CopyButton {
+        /*
+         * Явный конструктор: в C++11 (сборка под Qt5) структура
+         * с default member initializers не является агрегатной,
+         * поэтому push_back({...}) компилируется только при наличии
+         * конструктора. В C++14+ (Qt6) он не мешает агрегатной
+         * инициализации в остальных местах.
+         */
+        CopyButton(QPushButton* b, QGraphicsProxyWidget* p, QString c)
+            : button(b), proxy(p), code(std::move(c)) {}
+
         QPushButton* button = nullptr;
         QGraphicsProxyWidget* proxy = nullptr;
         QString code;
