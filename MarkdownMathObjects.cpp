@@ -206,6 +206,13 @@ static const QChar kMatrixNameEnd(QChar(0xE064));
 /* U+E065 открывает спецификацию колонок array (c|c), U+E066 — \hline. */
 static const QChar kMatrixSpecBegin(QChar(0xE065));
 static const QChar kMatrixHline(QChar(0xE066));
+/*
+ * U+E067 / U+E068 передают явные разделители, приклеенные к матрице
+ * (\left\{ \begin{aligned} ... \right.), когда у окружения своих
+ * разделителей нет.
+ */
+static const QChar kMatrixLeftDelim(QChar(0xE067));
+static const QChar kMatrixRightDelim(QChar(0xE068));
 
 static const int kSqrtObjectType = QTextFormat::UserObject + 2;
 static const int kHatObjectType = QTextFormat::UserObject + 3;
@@ -1390,12 +1397,17 @@ QSizeF OperatorObject::intrinsicSize(
             const qreal half_height =
                 (glyph.bottom() - glyph.top()) / 2.0;
 
-            const qreal max_up = math_axis + half_height;
-            const qreal max_down = half_height - math_axis;
-            const qreal height = middleAlignedHeight(
-                max_up,
-                max_down,
-                base_font);
+            /*
+             * Объект выровнен по базовой линии (AlignBaseline): его низ
+             * совпадает с baseline строки, а высота — выступ глифа над
+             * ней. 1px запаса нужен, чтобы сглаживание не обрезалось по
+             * верхнему краю rect.
+             *
+             * AlignMiddle здесь не подходит: если объект ниже строки,
+             * Qt центрирует его по высоте строки, и восстановить baseline
+             * по rect уже нельзя (операторы всплывали над math axis).
+             */
+            const qreal height = math_axis + half_height + 1.0;
 
             return QSizeF(
                 fm.horizontalAdvance(symbol),
@@ -1439,8 +1451,7 @@ void OperatorObject::drawObject(
             const QRectF glyph = glyph_path.boundingRect();
 
             const qreal math_axis = fm.xHeight() * 0.5;
-            const qreal baseline =
-                middleAlignedBaseline(r, base_font);
+            const qreal baseline = r.bottom();
             const qreal baseline_y =
                 baseline - math_axis - glyph.center().y();
 
@@ -1605,19 +1616,56 @@ MatrixLayout buildMatrixLayout(
     }
 
     /*
-     * Перед kMatrixNameEnd может идти спецификация колонок array,
-     * отделённая маркером kMatrixSpecBegin: <env><E065><spec>.
+     * Перед kMatrixNameEnd могут идти дополнительные поля:
+     *
+     *   <env> [E065 <spec>] [E067 <left>] [E068 <right>] E064
+     *
+     * E065 — спецификация колонок array (c|c), E067/E068 — явные
+     * разделители от \left...\right (например, \{ у aligned).
      */
     const QString header = content.left(name_end);
-    const int spec_pos = header.indexOf(kMatrixSpecBegin);
-    QString env_part = header;
-    if (spec_pos >= 0) {
-        layout.column_spec = header.mid(spec_pos + 1);
-        env_part = header.left(spec_pos);
+
+    auto field_pos = [&header](const QChar& marker) {
+        return header.indexOf(marker);
+    };
+
+    int env_end = header.size();
+    for (const QChar& marker : {kMatrixSpecBegin, kMatrixLeftDelim, kMatrixRightDelim}) {
+        const int pos = field_pos(marker);
+        if (pos >= 0 && pos < env_end) {
+            env_end = pos;
+        }
     }
+    const QString env_part = header.left(env_end);
+
+    auto field_value = [&header](const QChar& marker, const QList<QChar>& markers) {
+        const int pos = header.indexOf(marker);
+        if (pos < 0) {
+            return QString();
+        }
+        int end = header.size();
+        for (const QChar& other : markers) {
+            const int other_pos = header.indexOf(other, pos + 1);
+            if (other_pos >= 0 && other_pos < end) {
+                end = other_pos;
+            }
+        }
+        return header.mid(pos + 1, end - pos - 1);
+    };
+
+    const QList<QChar> markers = {kMatrixSpecBegin, kMatrixLeftDelim, kMatrixRightDelim};
+    layout.column_spec = field_value(kMatrixSpecBegin, markers);
+    const QString left_override = field_value(kMatrixLeftDelim, markers);
+    const QString right_override = field_value(kMatrixRightDelim, markers);
 
     layout.env = matrixEnvName(env_part);
     matrixDelimiters(layout.env, &layout.left_delim, &layout.right_delim);
+    if (!left_override.isEmpty()) {
+        layout.left_delim = left_override;
+    }
+    if (!right_override.isEmpty()) {
+        layout.right_delim = right_override;
+    }
 
     /*
      * Вертикальные линии array: каждая '|' в спецификации задаёт
@@ -1787,6 +1835,100 @@ void drawScaledGlyph(
     painter->restore();
 }
 
+/*
+ * Фигурная скобка произвольной высоты.
+ *
+ * Растягивать обычный глиф "{" по вертикали нельзя: его верхний и
+ * нижний загибы и средний выступ вытягиваются пропорционально высоте,
+ * и скобка превращается в длинную волнистую линию. Вместо этого
+ * рисуем скобку как путь с постоянной толщиной штриха: короткие
+ * загибы сверху и снизу, прямые вертикальные участки и выступ
+ * посередине. Толщина берётся от размера шрифта и не зависит от
+ * высоты.
+ */
+void drawBraceGlyph(
+    QPainter* painter,
+    bool mirrored,
+    const QFont& font,
+    qreal x,
+    qreal center_y,
+    qreal width,
+    qreal height)
+{
+    if (!painter || width <= 0.0 || height <= 0.0) {
+        return;
+    }
+
+    const qreal top = center_y - height / 2.0;
+    const qreal bottom = center_y + height / 2.0;
+    const qreal hook = qMin(width * 0.95, height * 0.22);
+    const qreal cusp = qMin(width * 0.95, height * 0.22);
+
+    /*
+     * У левой скобки загибы направлены вправо (к содержимому), а
+     * средний выступ — влево. У правой всё зеркально.
+     */
+    const qreal hook_x = mirrored ? x : x + width;
+    const qreal stem_x = mirrored ? x + width * 0.38 : x + width * 0.62;
+    const qreal tip_x = mirrored ? x + width : x;
+
+    QPainterPath path;
+    path.moveTo(hook_x, top);
+    path.cubicTo(
+        stem_x, top,
+        stem_x, top + hook * 0.35,
+        stem_x, top + hook);
+    path.lineTo(stem_x, center_y - cusp);
+    path.cubicTo(
+        stem_x, center_y - cusp * 0.45,
+        tip_x, center_y - cusp * 0.55,
+        tip_x, center_y);
+    path.cubicTo(
+        tip_x, center_y + cusp * 0.55,
+        stem_x, center_y + cusp * 0.45,
+        stem_x, center_y + cusp);
+    path.lineTo(stem_x, bottom - hook);
+    path.cubicTo(
+        stem_x, bottom - hook * 0.35,
+        stem_x, bottom,
+        hook_x, bottom);
+
+    QPen pen = painter->pen();
+    pen.setWidthF(qMax(1.2, font.pointSizeF() * 0.1));
+    pen.setCapStyle(Qt::RoundCap);
+    pen.setJoinStyle(Qt::RoundJoin);
+
+    painter->save();
+    painter->setPen(pen);
+    painter->setBrush(Qt::NoBrush);
+    painter->drawPath(path);
+    painter->restore();
+}
+
+void drawDelimiterGlyph(
+    QPainter* painter,
+    const QString& glyph,
+    const QFont& font,
+    qreal x,
+    qreal center_y,
+    qreal width,
+    qreal height)
+{
+    if (glyph == QStringLiteral("{") || glyph == QStringLiteral("}")) {
+        drawBraceGlyph(
+            painter,
+            glyph == QStringLiteral("}"),
+            font,
+            x,
+            center_y,
+            width,
+            height);
+        return;
+    }
+
+    drawScaledGlyph(painter, glyph, font, x, center_y, height);
+}
+
 } // namespace
 
 /*
@@ -1899,12 +2041,13 @@ void MatrixObject::drawObject(
             qreal x = r.left();
 
             if (!layout.left_delim.isEmpty()) {
-                drawScaledGlyph(
+                drawDelimiterGlyph(
                     &p,
                     layout.left_delim,
                     base_font,
                     x,
                     center_y,
+                    layout.left_width,
                     layout.delim_height);
                 x += layout.left_width + kMatrixDelimGap;
             }
@@ -1980,12 +2123,13 @@ void MatrixObject::drawObject(
             }
 
             if (!layout.right_delim.isEmpty()) {
-                drawScaledGlyph(
+                drawDelimiterGlyph(
                     &p,
                     layout.right_delim,
                     base_font,
                     r.right() - layout.right_width,
                     center_y,
+                    layout.right_width,
                     layout.delim_height);
             }
 
@@ -2262,8 +2406,13 @@ namespace MarkdownMathObjects
                         node.begin + 1,
                         node.end - node.begin - 1);
 
+                /*
+                 * Операторы не выше строки, поэтому им нужен обычный
+                 * AlignBaseline: rect.bottom() тогда точно равен
+                 * baseline, и math axis считается от него.
+                 */
                 object_format.setVerticalAlignment(
-                    QTextCharFormat::AlignMiddle);
+                    QTextCharFormat::AlignBaseline);
                 object_format.setObjectType(kOpObjectType);
                 object_format.setProperty(
                     kMathContentProperty,

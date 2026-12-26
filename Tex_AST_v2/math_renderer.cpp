@@ -399,6 +399,72 @@ static inline std::string encode_fraction_marker(char16_t code) {
     return utf8;
 }
 
+static std::string render_node(const AstNode& node);
+
+/*
+ * У окружения нет собственных разделителей (matrix/aligned/align/array):
+ * скобки вокруг них задаются отдельно (\left\{ ... \right. или [ ... ]).
+ */
+static inline bool matrix_has_own_delimiters(const std::string& env) {
+    return !(env == "matrix" || env == "aligned" || env == "align" || env == "array");
+}
+
+static inline bool is_brace_command(const CommandNode& command) {
+    return command.name == "{" || command.name == "}";
+}
+
+/*
+ * Рендер матрицы/системы. left_override/right_override позволяют
+ * приклеить к окружению без собственных разделителей скобку от
+ * \left\{ / \right\} или группирующих скобок.
+ */
+static std::string render_matrix_environment(
+    const MatrixEnvironment& matrix,
+    const std::string& left_override,
+    const std::string& right_override)
+{
+    /*
+     * U+E065 открывает спецификацию колонок array (c|c) перед
+     * общим разделителем U+E064. U+E066 — отметка \hline в начале
+     * строки (или после последней строки). U+E067/U+E068 — явные
+     * левый/правый разделители. Внешний слой рисует по ним линии
+     * и скобки.
+     */
+    std::string result = encode_pua_marker(0xE060) + escape_html(matrix.env);
+    if (!matrix.column_spec.empty()) {
+        result += encode_pua_marker(0xE065) + escape_html(matrix.column_spec);
+    }
+    if (!left_override.empty()) {
+        result += encode_pua_marker(0xE067) + escape_html(left_override);
+    }
+    if (!right_override.empty()) {
+        result += encode_pua_marker(0xE068) + escape_html(right_override);
+    }
+    result += encode_pua_marker(0xE064);
+
+    auto has_hline = [&matrix](std::size_t row_index) {
+        for (int index : matrix.hlines) {
+            if (index == static_cast<int>(row_index)) return true;
+        }
+        return false;
+    };
+
+    for (std::size_t r = 0; r < matrix.rows.size(); ++r) {
+        if (r != 0) result += encode_pua_marker(0xE062);
+        if (has_hline(r)) result += encode_pua_marker(0xE066);
+
+        const std::vector<AstNodePtr>& row = matrix.rows[r];
+        for (std::size_t c = 0; c < row.size(); ++c) {
+            if (c != 0) result += encode_pua_marker(0xE063);
+            if (row[c]) result += render_node(*row[c]);
+        }
+    }
+
+    if (has_hline(matrix.rows.size())) result += encode_pua_marker(0xE066);
+
+    return result + encode_pua_marker(0xE061);
+}
+
 static inline std::string render_node(const AstNode& node) {
     /*
      * Число.
@@ -430,6 +496,16 @@ static inline std::string render_node(const AstNode& node) {
      * (например, \Psi(\mathbf{r}, t)).
      */
     if (const Group* group = dynamic_cast<const Group*>(&node)) {
+        /*
+         * [ \begin{array}...\end{array} ]: скобки группы становятся
+         * разделителями матрицы и растягиваются по её высоте.
+         */
+        if (const MatrixEnvironment* matrix = dynamic_cast<const MatrixEnvironment*>(group->content.get())) {
+            if (!matrix_has_own_delimiters(matrix->env)) {
+                return render_matrix_environment(*matrix, group->open, group->close);
+            }
+        }
+
         const std::string content = group->content ? render_node(*group->content) : std::string();
         return escape_html(group->open) + content + escape_html(group->close);
     }
@@ -561,6 +637,42 @@ static inline std::string render_node(const AstNode& node) {
      * Бинарные операции.
      */
     if (const BinaryOperation* binary = dynamic_cast<const BinaryOperation*>(&node)) {
+        /*
+         * \left\{ \begin{aligned}...\end{aligned} \right. :
+         * лексер выбрасывает \left/\right, поэтому \{ остаётся
+         * отдельным узлом перед матрицей. Приклеиваем его к матрице,
+         * чтобы скобка растянулась по высоте системы.
+         */
+        if (binary->operation == "*") {
+            if (const BinaryOperation* inner = dynamic_cast<const BinaryOperation*>(binary->left.get())) {
+                if (inner->operation == "*") {
+                    const CommandNode* left_command = dynamic_cast<const CommandNode*>(inner->left.get());
+                    const MatrixEnvironment* matrix = dynamic_cast<const MatrixEnvironment*>(inner->right.get());
+                    const CommandNode* right_command = dynamic_cast<const CommandNode*>(binary->right.get());
+                    if (left_command && matrix && right_command &&
+                        is_brace_command(*left_command) && is_brace_command(*right_command) &&
+                        !matrix_has_own_delimiters(matrix->env)) {
+                        return render_matrix_environment(
+                            *matrix,
+                            command_symbol(left_command->name),
+                            command_symbol(right_command->name));
+                    }
+                }
+            }
+
+            if (const CommandNode* left_command = dynamic_cast<const CommandNode*>(binary->left.get())) {
+                if (const MatrixEnvironment* matrix = dynamic_cast<const MatrixEnvironment*>(binary->right.get())) {
+                    if (is_brace_command(*left_command) &&
+                        !matrix_has_own_delimiters(matrix->env)) {
+                        return render_matrix_environment(
+                            *matrix,
+                            command_symbol(left_command->name),
+                            std::string());
+                    }
+                }
+            }
+        }
+
         const std::string left = render_node(*binary->left);
         const std::string right = render_node(*binary->right);
 
@@ -660,39 +772,7 @@ static inline std::string render_node(const AstNode& node) {
      * (скобки у pmatrix, квадратные у bmatrix, фигурная у cases).
      */
     if (const MatrixEnvironment* matrix = dynamic_cast<const MatrixEnvironment*>(&node)) {
-        /*
-         * U+E065 открывает спецификацию колонок array (c|c) перед
-         * общим разделителем U+E064. U+E066 — отметка \hline в начале
-         * строки (или после последней строки). Внешний слой рисует по
-         * ним вертикальные и горизонтальные линии.
-         */
-        std::string result = encode_pua_marker(0xE060) + escape_html(matrix->env);
-        if (!matrix->column_spec.empty()) {
-            result += encode_pua_marker(0xE065) + escape_html(matrix->column_spec);
-        }
-        result += encode_pua_marker(0xE064);
-
-        auto has_hline = [matrix](std::size_t row_index) {
-            for (int index : matrix->hlines) {
-                if (index == static_cast<int>(row_index)) return true;
-            }
-            return false;
-        };
-
-        for (std::size_t r = 0; r < matrix->rows.size(); ++r) {
-            if (r != 0) result += encode_pua_marker(0xE062);
-            if (has_hline(r)) result += encode_pua_marker(0xE066);
-
-            const std::vector<AstNodePtr>& row = matrix->rows[r];
-            for (std::size_t c = 0; c < row.size(); ++c) {
-                if (c != 0) result += encode_pua_marker(0xE063);
-                if (row[c]) result += render_node(*row[c]);
-            }
-        }
-
-        if (has_hline(matrix->rows.size())) result += encode_pua_marker(0xE066);
-
-        return result + encode_pua_marker(0xE061);
+        return render_matrix_environment(*matrix, std::string(), std::string());
     }
 
     return escape_html(node.to_string());
