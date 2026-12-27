@@ -10,16 +10,27 @@
 
 ---
 
-## Top-Level Application Files
+## Application Sources
+
+Application sources are grouped into three folders by subsystem: `app/` (window shell), `markdown/` (preview subsystem), and `math/` (math inline objects). All application headers are included by short name (`#include "settings.h"`); the folders are added to `target_include_directories` in `CMakeLists.txt`, so no include paths need editing when moving files between them.
+
+### `app/` — window shell, tabs, settings, search
 
 | File | Purpose |
 |------|---------|
 | `main.cpp` | Application entry point. Creates `QApplication` and `MainWindow`. |
 | `mainwindow.h` / `mainwindow.cpp` | Main window: tab management, open/save/close files, settings dialog, and status bar. |
 | `editorwidget.h` / `editorwidget.cpp` | Composite widget containing `CodeEditor` (source) and `MarkdownGraphicsView` (preview) in a `QStackedWidget`. Handles render-mode switching, scroll synchronization, and reparsing on text changes. |
+| `settings.h` / `settings.cpp` | `Settings` struct (line numbers, word wrap, code-block height limit). Loads and saves settings via `QSettings` INI file. |
+| `settingsdialog.h` / `settingsdialog.cpp` | Modal dialog for editing settings. |
+| `SearchPanel.h` / `SearchPanel.cpp` / `SearchPanel.ui` | Find panel shown in a `QDockWidget` (toggled by `Ctrl+F` from `MainWindow`). Multi-level fuzzy search over the source `QPlainTextEdit`: exact, case-folded, whitespace-equivalent, lookalike Cyrillic↔Latin, dash-equivalent, and full dash-as-space normalization. Results are grouped by the strictest matching level in a `QListWidget` and highlighted in the editor via `QTextEdit::ExtraSelection`. `setEditor()` rebinds the panel to the active tab's editor. |
+
+### `markdown/` — Markdown preview subsystem
+
+| File | Purpose |
+|------|---------|
 | `MarkdownGraphicsView.h` / `MarkdownGraphicsView.cpp` | Preview widget. Coordinates rendering, owns the `QGraphicsScene` and `QGraphicsTextItem`, updates scene geometry, handles resize and context-menu events, and activates embedded code editors. |
 | `MarkdownHtmlRenderer.h` / `MarkdownHtmlRenderer.cpp` | Converts `MarkdownNode` trees to HTML. Handles inline and block elements, lists, tables, code-block marker generation, and source-line candidate normalization. |
-| `MarkdownMathObjects.h` / `MarkdownMathObjects.cpp` | Implements Qt inline text objects for rendered fractions, square roots, and hats. Registers handlers with `QTextDocument` and replaces math marker sequences with inline objects. |
 | `MarkdownSvgObject.h` / `MarkdownSvgObject.cpp` | Qt inline text object for SVG images. `MarkdownSvgObjects::registerHandler()` / `installObjects()` replace `U+E030 <source> U+E031` marker sequences (emitted by `MarkdownHtmlRenderer` for `.svg` links and ```svg fences) with inline objects. A source starting with `<` is rendered as inline SVG, otherwise it is treated as a file path resolved against the Markdown file's directory. Rasterized pixmaps are cached and clamped to the document text width. |
 | `MarkdownCodeBlocks.h` / `MarkdownCodeBlocks.cpp` | Implements code-block support for `MarkdownGraphicsView`: copy buttons, scrollable code editors, placeholder block heights, and code-widget height calculation. |
 | `CodeBlockEditor.h` / `CodeBlockEditor.cpp` | `QPlainTextEdit` used for long code blocks. Handles activation, focus, and routing wheel events between the code editor and preview. |
@@ -27,9 +38,12 @@
 | `FontUtils.h` | Shared code-font construction. Keeps the monospace editor font and configures Qt 6.8+ fallback families (`Noto Color Emoji`, `Noto Emoji`, `Symbola`, `DejaVu Sans`) while remaining source-compatible with older Qt versions. |
 | `HighlightHtml.h` / `HighlightHtml.cpp` | Renders highlighted code as `<span>` HTML for the preview's `<pre>` blocks, using `highlight::ColorScheme`. |
 | `MarkdownSourceNavigation.cpp` | Implements `MarkdownGraphicsView` source-line anchor construction, scrolling to a source line, and finding the source line at the current preview scroll position. The methods are declared in `MarkdownGraphicsView.h`. |
-| `settings.h` / `settings.cpp` | `Settings` struct (line numbers, word wrap, code-block height limit). Loads and saves settings via `QSettings` INI file. |
-| `settingsdialog.h` / `settingsdialog.cpp` | Modal dialog for editing settings. |
-| `SearchPanel.h` / `SearchPanel.cpp` / `SearchPanel.ui` | Find panel shown in a `QDockWidget` (toggled by `Ctrl+F` from `MainWindow`). Multi-level fuzzy search over the source `QPlainTextEdit`: exact, case-folded, whitespace-equivalent, lookalike Cyrillic↔Latin, dash-equivalent, and full dash-as-space normalization. Results are grouped by the strictest matching level in a `QListWidget` and highlighted in the editor via `QTextEdit::ExtraSelection`. `setEditor()` rebinds the panel to the active tab's editor. |
+
+### `math/` — math inline objects (to be split further)
+
+| File | Purpose |
+|------|---------|
+| `MarkdownMathObjects.h` / `MarkdownMathObjects.cpp` | Implements Qt inline text objects for rendered fractions, square roots, and hats. Registers handlers with `QTextDocument` and replaces math marker sequences with inline objects. This folder is expected to grow as the file is split into smaller units. |
 
 ### Rendering flow
 
@@ -42,10 +56,10 @@
 
 ### Notes for changes
 
-- Keep `MarkdownGraphicsView` as the coordinator for the preview. Put Markdown-to-HTML conversion in `MarkdownHtmlRenderer`, math inline-object implementation in `MarkdownMathObjects`, code-block behavior in `MarkdownCodeBlocks`, and source-navigation method definitions in `MarkdownSourceNavigation.cpp`.
+- Keep `MarkdownGraphicsView` as the coordinator for the preview. Put Markdown-to-HTML conversion in `markdown/MarkdownHtmlRenderer`, math inline-object implementation in `math/MarkdownMathObjects`, code-block behavior in `markdown/MarkdownCodeBlocks`, and source-navigation method definitions in `markdown/MarkdownSourceNavigation.cpp`.
 - `MarkdownCodeBlocks.cpp` and `MarkdownSourceNavigation.cpp` define methods declared in `MarkdownGraphicsView.h`; they are separate implementation files, not separate manager classes.
 - `MarkdownMathObjects.h` contains the `Q_OBJECT` declarations for the math object classes. Let Qt `AUTOMOC` process the header. Do not add a manual `#include "*.moc"` for these classes.
-- When adding or moving application source files, update the `PROJECT_SOURCES` list in `CMakeLists.txt`. Do not edit generated files under `build/`; they are recreated by CMake and Qt's build steps.
+- When adding or moving application source files, update the `PROJECT_SOURCES` list in `CMakeLists.txt` (paths are relative to the project root: `app/...`, `markdown/...`, `math/...`). Do not edit generated files under `build/`; they are recreated by CMake and Qt's build steps.
 - `md_lexer_v2/MarkdownNode.h` carries `language` (the fence info string, e.g. `cpp`). `MarkdownHtmlRenderer` forwards it in `CodeBlockInfo` so both the `<pre>` HTML and `CodeBlockEditor` can pick a grammar.
 
 ---
@@ -58,13 +72,13 @@
 | `packer.sh` | Builds a portable Linux distribution: copies the binary plus the project's own libraries (`md_lexer_v2`, `Tex_AST_v2`, `highlight`; tree-sitter is statically linked into `libhighlight.so`) into `dist/`, sets `$ORIGIN`-relative RPATH via `patchelf` (falls back to generating `launch.sh` with `LD_LIBRARY_PATH`), writes `README.txt` and packs `md_view-<build>-<date>.tar.gz`. Qt 6 is expected from the host system. `./packer.sh clean` removes `dist/` and the archives. |
 | `.clang-format` | Formatting rules for the C++ sources: LLVM base, 120-column limit, 4-space indent, attached braces, argument/parameter bin-packing enabled, and `SortIncludes: Never` (include order is preserved). |
 | `README.md` | User-facing project documentation: feature list, usage, and a description of `run.sh` / `packer.sh` and `build/Release_min_size/setup_mdview.sh` (registers the `Release_min_size` build as the default handler for `.md` files). |
-| `CMakeLists.txt` | Qt/CMake build definition of the application (`PROJECT_SOURCES`, `HIGHLIGHT_DIR`, `AUTOMOC`). |
+| `CMakeLists.txt` | Qt/CMake build definition of the application (`PROJECT_SOURCES` with `app/`, `markdown/`, `math/` paths, include directories for those folders, `HIGHLIGHT_DIR`, `AUTOMOC`). |
 
 ---
 
 ## Sample and Test Documents
 
-Markdown files in the repository root are manual visual test fixtures for the renderer; they are opened in the application and inspected by hand.
+Files in `samples/` are manual visual test fixtures for the renderer; they are opened in the application and inspected by hand. Paths below are relative to `samples/`.
 
 | File | Purpose |
 |------|---------|
@@ -166,35 +180,55 @@ Query predicates are evaluated in `TreeSitterBackend.cpp`: `#match?`, `#lua-matc
 
 ---
 
+## Repository Layout
+
+```text
+qt-cpp-loop-harness/
+├── CMakeLists.txt        # build definition; PROJECT_SOURCES uses app/, markdown/, math/ paths
+├── .clang-format
+├── md_lexer_v2/          # Markdown parser library (own Makefile)
+├── Tex_AST_v2/           # LaTeX math parser/renderer library (own Makefile)
+├── highlight/             # syntax highlighting library (own Makefile)
+├── tree-sitter/           # tree-sitter core and grammar sources
+├── app/                  # window shell: main, tabs, settings, search
+├── markdown/              # preview subsystem: graphics view, HTML renderer, code blocks, SVG object
+├── math/                 # math inline objects (MarkdownMathObjects; to be split further)
+├── samples/               # manual visual test fixtures (.md/.svg/.py)
+├── history/, plan/        # investigation notes and task plans
+└── build/                # CMake build directories (generated)
+```
+
+---
+
 ## Integration Points
 
 ```text
-editorwidget.cpp
+app/editorwidget.cpp
   └─ calls MarkdownParser::parse()                [md_lexer_v2]
   └─ passes AST to MarkdownGraphicsView::setDocument()
 
-MarkdownGraphicsView.cpp
+markdown/MarkdownGraphicsView.cpp
   ├─ calls MarkdownUtils::blocks_to_html()        [MarkdownHtmlRenderer]
-  ├─ registers and installs math inline objects   [MarkdownMathObjects]
+  ├─ registers and installs math inline objects   [math/MarkdownMathObjects]
   ├─ creates code-block controls                   [MarkdownCodeBlocks]
   └─ manages QGraphicsTextItem, scene, and layout
 
-MarkdownHtmlRenderer.cpp
+markdown/MarkdownHtmlRenderer.cpp
   ├─ converts MarkdownNode trees to HTML
   ├─ calls math_ast::render_inline_formula()       [Tex_AST_v2]
   ├─ calls math_ast::render_block_formula()        [Tex_AST_v2]
   └─ calls highlight_code_html()                   [highlight]
 
-MarkdownMathObjects.cpp
+math/MarkdownMathObjects.cpp
   └─ turns math marker sequences in QTextDocument into Qt inline objects
 
-MarkdownCodeBlocks.cpp
+markdown/MarkdownCodeBlocks.cpp
   └─ creates copy buttons and scrollable code-block overlays
 
-CodeHighlighter.cpp
+markdown/CodeHighlighter.cpp
   └─ tokenizes with highlight::Highlighter         [highlight]
   └─ used by CodeEditor (source) and CodeBlockEditor (preview)
 
-MarkdownSourceNavigation.cpp
+markdown/MarkdownSourceNavigation.cpp
   └─ maps source lines to preview positions and preview scroll to source lines
 

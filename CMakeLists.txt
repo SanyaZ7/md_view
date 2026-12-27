@@ -144,52 +144,55 @@ set_target_properties(highlight PROPERTIES
 # ============================================================
 
 set(PROJECT_SOURCES
-    main.cpp
+    # Application shell: main window, tabs, settings, search
+    app/main.cpp
 
-    mainwindow.cpp
-    mainwindow.h
-    mainwindow.ui
+    app/mainwindow.cpp
+    app/mainwindow.h
+    app/mainwindow.ui
 
-    SearchPanel.cpp
-    SearchPanel.h
-    SearchPanel.ui
+    app/SearchPanel.cpp
+    app/SearchPanel.h
+    app/SearchPanel.ui
 
-    editorwidget.cpp
-    editorwidget.h
+    app/editorwidget.cpp
+    app/editorwidget.h
 
-    MarkdownGraphicsView.cpp
-    MarkdownGraphicsView.h
+    app/settings.cpp
+    app/settings.h
 
-    MarkdownHtmlRenderer.cpp
-    MarkdownHtmlRenderer.h
+    app/settingsdialog.cpp
+    app/settingsdialog.h
+    app/settingsdialog.ui
 
-    MarkdownMathObjects.cpp
-    MarkdownMathObjects.h
+    # Markdown preview subsystem
+    markdown/MarkdownGraphicsView.cpp
+    markdown/MarkdownGraphicsView.h
 
-    MarkdownSvgObject.cpp
-    MarkdownSvgObject.h
+    markdown/MarkdownHtmlRenderer.cpp
+    markdown/MarkdownHtmlRenderer.h
 
-    MarkdownCodeBlocks.cpp
-    MarkdownCodeBlocks.h
+    markdown/MarkdownSvgObject.cpp
+    markdown/MarkdownSvgObject.h
 
-    MarkdownSourceNavigation.cpp
+    markdown/MarkdownCodeBlocks.cpp
+    markdown/MarkdownCodeBlocks.h
 
-    CodeBlockEditor.cpp
-    CodeBlockEditor.h
+    markdown/MarkdownSourceNavigation.cpp
 
-    CodeHighlighter.cpp
-    CodeHighlighter.h
-    FontUtils.h
+    markdown/CodeBlockEditor.cpp
+    markdown/CodeBlockEditor.h
 
-    HighlightHtml.cpp
-    HighlightHtml.h
+    markdown/CodeHighlighter.cpp
+    markdown/CodeHighlighter.h
+    markdown/FontUtils.h
 
-    settings.cpp
-    settings.h
+    markdown/HighlightHtml.cpp
+    markdown/HighlightHtml.h
 
-    settingsdialog.cpp
-    settingsdialog.h
-    settingsdialog.ui
+    # Math inline objects (to be split further)
+    math/MarkdownMathObjects.cpp
+    math/MarkdownMathObjects.h
 
     # Markdown lexer public headers
     md_lexer_v2/MarkdownNode.h
@@ -233,7 +236,12 @@ endif()
 
 target_include_directories(md_view
     PRIVATE
+        # Project root: for includes like "Tex_AST_v2/math_renderer.h"
         "${CMAKE_CURRENT_SOURCE_DIR}"
+        # Application subsystem folders (short-name includes keep working)
+        "${CMAKE_CURRENT_SOURCE_DIR}/app"
+        "${CMAKE_CURRENT_SOURCE_DIR}/markdown"
+        "${CMAKE_CURRENT_SOURCE_DIR}/math"
         "${MD_LEXER_DIR}"
         "${TEX_AST_DIR}"
         "${HIGHLIGHT_DIR}"
