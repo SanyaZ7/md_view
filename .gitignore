@@ -1,0 +1,42 @@
+# Build artifacts
+build/
+
+# Compiled libraries and objects (built by local Makefiles)
+*.o
+*.a
+*.so
+*.d
+obj/
+
+# Tree-sitter build artifacts inside grammar folders
+tree-sitter/**/*.o
+tree-sitter/**/*.a
+tree-sitter/**/*.so
+
+# Executables built by library Makefiles
+md_lexer_v2/md_lexer_v2
+Tex_AST_v2/Tex_AST_v2
+highlight/highlight
+
+# Tree-sitter sources are unpacked from tree-sitter.zip by the highlight Makefile;
+# don't track the unpacked folder itself.
+tree-sitter/
+
+# Generated compile commands (regenerated on every build)
+compile_commands.json
+
+# Session/context scratch files
+command.txt
+context.txt
+ignore_rules.txt
+
+# Local formatting config is not tracked on purpose
+.clang-format
+
+# Portable distribution archives produced by packer.sh
+dist/
+md_view-*.tar.gz
+
+# Task plans and local profiling scripts are not tracked on purpose
+plan/
+parse_callgrind.py
