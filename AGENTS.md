@@ -39,11 +39,14 @@ Application sources are grouped into three folders by subsystem: `app/` (window 
 | `HighlightHtml.h` / `HighlightHtml.cpp` | Renders highlighted code as `<span>` HTML for the preview's `<pre>` blocks, using `highlight::ColorScheme`. |
 | `MarkdownSourceNavigation.cpp` | Implements `MarkdownGraphicsView` source-line anchor construction, scrolling to a source line, and finding the source line at the current preview scroll position. The methods are declared in `MarkdownGraphicsView.h`. |
 
-### `math/` — math inline objects (to be split further)
+### `math/` — math inline objects
 
 | File | Purpose |
 |------|---------|
-| `MarkdownMathObjects.h` / `MarkdownMathObjects.cpp` | Implements Qt inline text objects for rendered fractions, square roots, and hats. Registers handlers with `QTextDocument` and replaces math marker sequences with inline objects. This folder is expected to grow as the file is split into smaller units. |
+| `MarkdownMathObjects.h` / `MarkdownMathObjects.cpp` | Public facade: declares the inline-object classes (`FractionObject`, `SqrtObject`, `HatObject`, `OverlineObject`, `OperatorObject`, `MatrixObject`) and implements `registerHandlers()` / `installObjects()`. `installObjects()` is built on `math::scanRanges()` (single-pass marker scanner, implemented here) and replaces PUA marker sequences with inline objects. |
+| `MathSupport.h` / `MathSupport.cpp` | Shared math infrastructure: the fixed PUA marker protocol (`U+E000…U+E068`, values must not change), `Kind` enum, object type ids (`objectTypeId()`), format property keys (`math::prop::*`), pixmap/size caches (`drawCached()`, `cachedSize()`), font/metrics helpers (`resolveBaseFont()`, `middleAlignedHeight/Baseline()`), HTML fragment extraction, one-shot part measurement (`measurePart()`), and the mini-document factory `minidoc::{scaledFont, create, paint}`. |
+| `MathInlineObjects.cpp` | Method implementations of all six inline-object classes declared in `MarkdownMathObjects.h`. File-local: `FracGeom`/`fractionGeometry()` (used only by fractions). Cache-key formats (`"frac|"`, `"sqrt-size|"` …) are part of the runtime contract and must not change. |
+| `MatrixLayout.h` / `MatrixLayout.cpp` | Matrix/system layout subsystem: geometry constants, `MatrixCell`, `MatrixLayout` struct, environment-name detection, delimiter selection, cell mini-document building (`buildLayout()`), cached layouts (`layoutFor()`, cleared at ≥1024 entries) and glyph delimiters (`drawDelimiter()`). |
 
 ### Rendering flow
 
@@ -56,7 +59,7 @@ Application sources are grouped into three folders by subsystem: `app/` (window 
 
 ### Notes for changes
 
-- Keep `MarkdownGraphicsView` as the coordinator for the preview. Put Markdown-to-HTML conversion in `markdown/MarkdownHtmlRenderer`, math inline-object implementation in `math/MarkdownMathObjects`, code-block behavior in `markdown/MarkdownCodeBlocks`, and source-navigation method definitions in `markdown/MarkdownSourceNavigation.cpp`.
+- Keep `MarkdownGraphicsView` as the coordinator for the preview. Put Markdown-to-HTML conversion in `markdown/MarkdownHtmlRenderer`, math inline-object classes in `math/MathInlineObjects.cpp` (facade and marker scanner in `math/MarkdownMathObjects.cpp`, shared infrastructure in `math/MathSupport.*`, matrix layout in `math/MatrixLayout.*`), code-block behavior in `markdown/MarkdownCodeBlocks`, and source-navigation method definitions in `markdown/MarkdownSourceNavigation.cpp`.
 - `MarkdownCodeBlocks.cpp` and `MarkdownSourceNavigation.cpp` define methods declared in `MarkdownGraphicsView.h`; they are separate implementation files, not separate manager classes.
 - `MarkdownMathObjects.h` contains the `Q_OBJECT` declarations for the math object classes. Let Qt `AUTOMOC` process the header. Do not add a manual `#include "*.moc"` for these classes.
 - When adding or moving application source files, update the `PROJECT_SOURCES` list in `CMakeLists.txt` (paths are relative to the project root: `app/...`, `markdown/...`, `math/...`). Do not edit generated files under `build/`; they are recreated by CMake and Qt's build steps.
@@ -194,7 +197,7 @@ qt-cpp-loop-harness/
 ├── tree-sitter/           # tree-sitter core and grammar sources
 ├── app/                  # window shell: main, tabs, settings, search
 ├── markdown/              # preview subsystem: graphics view, HTML renderer, code blocks, SVG object
-├── math/                 # math inline objects (MarkdownMathObjects; to be split further)
+├── math/                 # math inline objects: facade, marker scanner, caches, matrix layout
 ├── samples/               # manual visual test fixtures (.md/.svg/.py)
 ├── history/, plan/        # investigation notes and task plans
 └── build/                # CMake build directories (generated)
@@ -211,7 +214,7 @@ app/editorwidget.cpp
 
 markdown/MarkdownGraphicsView.cpp
   ├─ calls MarkdownUtils::blocks_to_html()        [MarkdownHtmlRenderer]
-  ├─ registers and installs math inline objects   [math/MarkdownMathObjects]
+  ├─ registers and installs math inline objects   [math/]
   ├─ creates code-block controls                   [MarkdownCodeBlocks]
   └─ manages QGraphicsTextItem, scene, and layout
 
@@ -223,6 +226,12 @@ markdown/MarkdownHtmlRenderer.cpp
 
 math/MarkdownMathObjects.cpp
   └─ turns math marker sequences in QTextDocument into Qt inline objects
+
+math/MathSupport.cpp
+  └─ shared caches, font/metrics helpers, mini-document factory (minidoc::*)
+
+math/MatrixLayout.cpp
+  └─ builds and caches matrix/system layouts; draws glyph delimiters
 
 markdown/MarkdownCodeBlocks.cpp
   └─ creates copy buttons and scrollable code-block overlays

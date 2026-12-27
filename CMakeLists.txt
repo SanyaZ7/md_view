@@ -190,7 +190,15 @@ set(PROJECT_SOURCES
     markdown/HighlightHtml.cpp
     markdown/HighlightHtml.h
 
-    # Math inline objects (to be split further)
+    # Math inline objects
+    math/MathSupport.cpp
+    math/MathSupport.h
+
+    math/MathInlineObjects.cpp
+
+    math/MatrixLayout.cpp
+    math/MatrixLayout.h
+
     math/MarkdownMathObjects.cpp
     math/MarkdownMathObjects.h
 

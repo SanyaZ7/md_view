@@ -47,29 +47,8 @@ public:
         int posInDocument,
         const QTextFormat& format) override;
 
-    // Дробь рисуется чуть меньше основного текста, как в TeX.
-    static QFont partFont(const QFont& base_font);
-
-    // Создаёт мини-документ с одним фрагментом (числителем или
-    // знаменателем). Обработчик дробей регистрируется здесь же,
-    // поэтому вложенные \frac внутри числителя/знаменателя тоже
-    // отрисуются корректно.
-    static QTextDocument* makePartDocument(
-        const QString& html,
-        const QFont& part_font);
-
-    static void paintDocument(
-        QPainter* painter,
-        QTextDocument* document);
-
 private:
     FractionObject();
-
-    /*
-     * Превращает маркерные последовательности U+E000..U+E002
-     * в inline-объекты (ObjectReplacementCharacter) внутри документа.
-     */
-    static void installFractionObjects(QTextDocument* document);
 
     QSizeF measurePart(
         const QString& html,
