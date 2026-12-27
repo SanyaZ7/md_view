@@ -124,14 +124,16 @@ A standalone library with no Qt dependency that lexes, parses, and renders LaTeX
 | `expression_types.h` | AST node definitions: `TokenKind` enum, `Token` struct, and AST node classes such as `Number`, `Identifier`, `GreekSymbol`, `CommandNode`, `CommandWithArgument`, `UnaryOperation`, `BinaryOperation`, `Power`, and `Subscript`. |
 | `math_lexer.h` / `math_lexer.cpp` | Lexes LaTeX source into a token stream. Handles math-mode delimiters (`$`, `$$`, `\(`, `\[`), numbers, identifiers, Greek letters, and LaTeX commands. |
 | `math_parser.h` / `math_parser.cpp` | Recursive-descent parser. Builds an AST from tokens. Supports relations, addition, multiplication, unary and postfix operations, `\frac`, `\hat`, `\mathbf`, `\sqrt`, `\mathcal`, parentheses, brackets, and absolute-value bars. |
-| `math_renderer.h` / `math_renderer.cpp` | Renders the AST to HTML. `render_inline_formula()` handles inline formulas and `render_block_formula()` handles block formulas. The output may include marker sequences consumed by the Qt preview's math-object layer. |
+| `math_renderer.h` / `math_renderer.cpp` | Renders the AST to HTML. Contains the node-walking core (`render_node`, matrix environments) and the public API: `render_inline_formula()` handles inline formulas and `render_block_formula()` handles block formulas. The output may include marker sequences consumed by the Qt preview's math-object layer. |
+| `math_renderer_symbols.h` / `.cpp` | Symbol tables and PUA markers shared by the renderer: `encode_pua_marker`, `axis_operator_marker`, operator/formatting/space-command name predicates, Greek letters, command symbols, and fraction marker encoding. |
+| `math_renderer_html.h` / `.cpp` | HTML utilities for the renderer, split out of `math_renderer.cpp`: escaping (`escape_html`), error markup (`inline_error_html`, `block_error_html`, `join_errors`), font wrappers (`plain_letters`, `upright_html`, `double_struck`), and string trimming. Works on plain strings only — no AST types. |
 | `main.cpp` | CLI test harness for reading a `.tex` file and printing the AST. |
 
 ### When to open which file
 
-- **Adding a LaTeX command** → `math_lexer.cpp` (tokenize), `math_parser.cpp` (parse into AST), and `math_renderer.cpp` (render).
+- **Adding a LaTeX command** → `math_lexer.cpp` (tokenize), `math_parser.cpp` (parse into AST), and `math_renderer.cpp` / `math_renderer_symbols.cpp` (render).
 - **Fixing formula parsing** → `math_parser.cpp`.
-- **Fixing HTML formula rendering or generated markers** → `math_renderer.cpp`.
+- **Fixing HTML formula rendering or generated markers** → `math_renderer.cpp`; string-level HTML utilities (escaping, error markup, font wrappers) live in `math_renderer_html.cpp`.
 - **Adding an AST node type** → `expression_types.h`.
 
 ---

@@ -205,6 +205,8 @@ set(PROJECT_SOURCES
     Tex_AST_v2/math_lexer.h
     Tex_AST_v2/math_parser.h
     Tex_AST_v2/math_renderer.h
+    Tex_AST_v2/math_renderer_html.h
+    Tex_AST_v2/math_renderer_symbols.h
 )
 
 
