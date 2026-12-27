@@ -18,10 +18,176 @@
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPalette>
 #include <QResizeEvent>
+#include <QStyleOptionGraphicsItem>
+#include <QTextBlock>
+#include <QTextCharFormat>
 #include <QTextDocument>
+#include <QTextLayout>
+#include <QTextLine>
+#include <QTextList>
 #include <QTimer>
 #include <QUrl>
+
+namespace {
+
+/*
+ * QGraphicsTextItem с собственной отрисовкой маркеров списков.
+ *
+ * QTextDocumentLayoutPrivate::drawListItem() позиционирует маркер
+ * относительно верхнего края первой строки. Если в строке есть
+ * высокий inline-объект (дробь, корень), верх строки поднимается и
+ * маркер уезжает вверх от текста. Штатные маркеры скрыты через
+ * list-style-type:none у <li>, а здесь они рисуются от базовой линии
+ * первой строки, поэтому их положение не зависит от высоты формулы.
+ */
+class MarkdownTextItem : public QGraphicsTextItem
+{
+protected:
+    void paint(
+        QPainter* painter,
+        const QStyleOptionGraphicsItem* option,
+        QWidget* widget) override
+    {
+        QGraphicsTextItem::paint(painter, option, widget);
+
+        QTextDocument* doc = document();
+
+        if (!doc || !option) {
+            return;
+        }
+
+        QAbstractTextDocumentLayout* layout = doc->documentLayout();
+
+        if (!layout) {
+            return;
+        }
+
+        const QRectF exposed = option->exposedRect;
+
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing, true);
+
+        for (QTextBlock block = doc->begin();
+             block.isValid();
+             block = block.next()) {
+            QTextList* list = block.textList();
+
+            if (!list) {
+                continue;
+            }
+
+            const QRectF block_rect = layout->blockBoundingRect(block);
+
+            if (!exposed.isNull() && !exposed.intersects(block_rect)) {
+                continue;
+            }
+
+            const QTextLayout* block_layout = block.layout();
+
+            if (!block_layout || block_layout->lineCount() == 0) {
+                continue;
+            }
+
+            const QTextLine first_line = block_layout->lineAt(0);
+
+            if (!first_line.isValid()) {
+                continue;
+            }
+
+            const QTextListFormat::Style style = list->format().style();
+
+            if (style == QTextListFormat::ListStyleUndefined) {
+                continue;
+            }
+
+            const QTextCharFormat char_format = block.charFormat();
+            const QFont font = char_format.font();
+            const QFontMetrics fm(font);
+
+            const QPointF layout_pos = block_layout->position();
+            const QRectF text_rect = first_line.naturalTextRect();
+            const bool rtl =
+                block.textDirection() == Qt::RightToLeft;
+
+            qreal anchor_x = layout_pos.x() + text_rect.left();
+
+            if (rtl) {
+                anchor_x += text_rect.width();
+            }
+
+            const qreal baseline =
+                layout_pos.y()
+                + first_line.y()
+                + first_line.ascent();
+
+            /*
+             * Та же вертикаль, что Qt даёт маркеру обычной строки,
+             * но привязанная к базовой линии: верх строки при
+             * высоких объектах уже не влияет на позицию.
+             */
+            const qreal center_y =
+                baseline - fm.ascent() + fm.height() / 2.0;
+
+            QBrush fg = char_format.foreground();
+
+            if (fg == Qt::NoBrush) {
+                fg = option->palette.brush(QPalette::Text);
+            }
+
+            if (fg == Qt::NoBrush) {
+                fg = defaultTextColor();
+            }
+
+            const qreal space =
+                fm.horizontalAdvance(QLatin1Char(' '));
+
+            if (style == QTextListFormat::ListDisc ||
+                style == QTextListFormat::ListCircle ||
+                style == QTextListFormat::ListSquare) {
+                const qreal size = fm.lineSpacing() / 3.0;
+                const qreal xoff =
+                    rtl ? space : -space - size;
+
+                const QRectF r(
+                    anchor_x + xoff,
+                    center_y - size / 2.0,
+                    size,
+                    size);
+
+                if (style == QTextListFormat::ListDisc) {
+                    painter->setPen(Qt::NoPen);
+                    painter->setBrush(fg);
+                    painter->drawEllipse(r);
+                } else if (style == QTextListFormat::ListCircle) {
+                    painter->setPen(QPen(fg, 0));
+                    painter->setBrush(Qt::NoBrush);
+                    painter->drawEllipse(r.translated(0.5, 0.5));
+                } else {
+                    painter->setPen(Qt::NoPen);
+                    painter->setBrush(fg);
+                    painter->drawRect(r);
+                }
+            } else {
+                const QString item_text = list->itemText(block);
+                const qreal width = fm.horizontalAdvance(item_text);
+                const qreal xoff =
+                    rtl ? space : -space - width;
+
+                painter->setPen(QPen(fg, 0));
+                painter->setFont(font);
+                painter->drawText(
+                    QPointF(anchor_x + xoff, baseline),
+                    item_text);
+            }
+        }
+
+        painter->restore();
+    }
+};
+
+} // namespace
 
 MarkdownGraphicsView::MarkdownGraphicsView(QWidget* parent)
     : QGraphicsView(parent)
@@ -144,7 +310,7 @@ void MarkdownGraphicsView::render_document()
             100.0,
             static_cast<qreal>(viewport_width) - 32.0);
 
-    QGraphicsTextItem* item = new QGraphicsTextItem();
+    QGraphicsTextItem* item = new MarkdownTextItem();
 
     text_item_ = item;
 

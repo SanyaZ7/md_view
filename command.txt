@@ -1,3 +1,0 @@
-Command:read(MarkdownGraphicsView.cpp, [MarkdownGraphicsView::MarkdownGraphicsView, MarkdownGraphicsView::setDocument, MarkdownGraphicsView::clear_document, MarkdownGraphicsView::render_document, MarkdownGraphicsView::resizeEvent, MarkdownGraphicsView::setRenderMode])
-Command:read(editorwidget.h)
-Command:read(MarkdownCodeBlocks.cpp, [MarkdownGraphicsView::createCopyButtons, MarkdownGraphicsView::createScrollableCodeBlocks, MarkdownGraphicsView::applyCodeBlockHeights])

@@ -20,6 +20,7 @@
 | `MarkdownGraphicsView.h` / `MarkdownGraphicsView.cpp` | Preview widget. Coordinates rendering, owns the `QGraphicsScene` and `QGraphicsTextItem`, updates scene geometry, handles resize and context-menu events, and activates embedded code editors. |
 | `MarkdownHtmlRenderer.h` / `MarkdownHtmlRenderer.cpp` | Converts `MarkdownNode` trees to HTML. Handles inline and block elements, lists, tables, code-block marker generation, and source-line candidate normalization. |
 | `MarkdownMathObjects.h` / `MarkdownMathObjects.cpp` | Implements Qt inline text objects for rendered fractions, square roots, and hats. Registers handlers with `QTextDocument` and replaces math marker sequences with inline objects. |
+| `MarkdownSvgObject.h` / `MarkdownSvgObject.cpp` | Qt inline text object for SVG images. `MarkdownSvgObjects::registerHandler()` / `installObjects()` replace `U+E030 <source> U+E031` marker sequences (emitted by `MarkdownHtmlRenderer` for `.svg` links and ```svg fences) with inline objects. A source starting with `<` is rendered as inline SVG, otherwise it is treated as a file path resolved against the Markdown file's directory. Rasterized pixmaps are cached and clamped to the document text width. |
 | `MarkdownCodeBlocks.h` / `MarkdownCodeBlocks.cpp` | Implements code-block support for `MarkdownGraphicsView`: copy buttons, scrollable code editors, placeholder block heights, and code-widget height calculation. |
 | `CodeBlockEditor.h` / `CodeBlockEditor.cpp` | `QPlainTextEdit` used for long code blocks. Handles activation, focus, and routing wheel events between the code editor and preview. |
 | `CodeHighlighter.h` / `CodeHighlighter.cpp` | `QSyntaxHighlighter` for supported languages, backed by `libhighlight`. Tokenizes the whole document with tree-sitter and maps UTF-8 byte offsets to `QString` positions, including UTF-16 surrogate pairs. Explicitly applies `Noto Color Emoji` to emoji code points when available. Used by `CodeEditor` (by file extension) and `CodeBlockEditor` (by fence info string). |
@@ -35,7 +36,7 @@
 1. `EditorWidget` parses source Markdown using `MarkdownParser`.
 2. It passes the resulting `MarkdownNode` tree to `MarkdownGraphicsView::setDocument()`.
 3. `MarkdownGraphicsView` asks `MarkdownUtils::blocks_to_html()` to produce HTML and sets it on a `QGraphicsTextItem`. Code blocks with a supported language are highlighted into `<span>`s by `HighlightHtml`.
-4. `MarkdownMathObjects` installs Qt inline objects for math marker sequences in the text document.
+4. `MarkdownMathObjects` installs Qt inline objects for math marker sequences in the text document; `MarkdownSvgObject` does the same for SVG marker sequences.
 5. The code-block support creates copy buttons and, when configured, scrollable code-editor overlays (highlighted by `CodeHighlighter`).
 6. `MarkdownSourceNavigation.cpp` maps preview positions to source lines and back.
 
@@ -46,6 +47,36 @@
 - `MarkdownMathObjects.h` contains the `Q_OBJECT` declarations for the math object classes. Let Qt `AUTOMOC` process the header. Do not add a manual `#include "*.moc"` for these classes.
 - When adding or moving application source files, update the `PROJECT_SOURCES` list in `CMakeLists.txt`. Do not edit generated files under `build/`; they are recreated by CMake and Qt's build steps.
 - `md_lexer_v2/MarkdownNode.h` carries `language` (the fence info string, e.g. `cpp`). `MarkdownHtmlRenderer` forwards it in `CodeBlockInfo` so both the `<pre>` HTML and `CodeBlockEditor` can pick a grammar.
+
+---
+
+## Scripts and Configuration
+
+| File | Purpose |
+|------|---------|
+| `run.sh` | Wrapper that launches `md_view` from the project root. Picks a build directory (`BUILD_TYPE`, default `Release_min_size`), checks required packages (Mesa/swrast, `glxinfo`, Noto Color Emoji and Noto CJK fonts, Qt 6 libraries), detects Wayland/X11 and GPU availability, sets `QT_QPA_PLATFORM`, software-rendering and `LD_LIBRARY_PATH` variables, then `exec`s the binary. Flags: `--build <type>`, `--list-builds`, `--force-software`, `--no-check`, and `-- <args>` to pass arguments through. |
+| `packer.sh` | Builds a portable Linux distribution: copies the binary plus the project's own libraries (`md_lexer_v2`, `Tex_AST_v2`, `highlight`; tree-sitter is statically linked into `libhighlight.so`) into `dist/`, sets `$ORIGIN`-relative RPATH via `patchelf` (falls back to generating `launch.sh` with `LD_LIBRARY_PATH`), writes `README.txt` and packs `md_view-<build>-<date>.tar.gz`. Qt 6 is expected from the host system. `./packer.sh clean` removes `dist/` and the archives. |
+| `.clang-format` | Formatting rules for the C++ sources: LLVM base, 120-column limit, 4-space indent, attached braces, argument/parameter bin-packing enabled, and `SortIncludes: Never` (include order is preserved). |
+| `README.md` | User-facing project documentation: feature list, usage, and a description of `run.sh` / `packer.sh` and `build/Release_min_size/setup_mdview.sh` (registers the `Release_min_size` build as the default handler for `.md` files). |
+| `CMakeLists.txt` | Qt/CMake build definition of the application (`PROJECT_SOURCES`, `HIGHLIGHT_DIR`, `AUTOMOC`). |
+
+---
+
+## Sample and Test Documents
+
+Markdown files in the repository root are manual visual test fixtures for the renderer; they are opened in the application and inspected by hand.
+
+| File | Purpose |
+|------|---------|
+| `sample.md` | Minimal mixed document: text with inline and block math plus a code block. |
+| `latex_demo.md` | Visual demo of LaTeX formula rendering (basic expressions, Greek letters, theorems). |
+| `math_support_test.md` | Coverage of inline math support: subscripts, implicit multiplication, brackets. |
+| `matrix_render_test.md` | Matrix, array and system rendering with different delimiters and large matrices with `\cdots`. |
+| `markdown_render_test.md` | Markdown parser/renderer checks: soft breaks, headings, lists, tables, emphasis. |
+| `python_hl_test.md` / `python_hl_test.py` | Python syntax highlighting checks inside a fenced `python` code block (and the same code as a standalone file). |
+| `svg_test.md` | SVG rendering checks: relative and absolute image paths and inline SVG. |
+| `формулы_лагуна.md` | Real-world document with dense math formulas, used as a rendering stress test. |
+| `test_asset.svg` | Image asset referenced by `svg_test.md`. |
 
 ---
 

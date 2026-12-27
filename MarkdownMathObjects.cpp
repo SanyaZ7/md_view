@@ -6,6 +6,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPalette>
+#include <QRegularExpression>
 #include <QTextBlock>
 #include <QTextCharFormat>
 #include <QTextCursor>
@@ -423,16 +424,64 @@ static QString extractHtmlFragment(
     const QString end_marker =
         QStringLiteral("<!--EndFragment-->");
 
-    const int start = html.indexOf(start_marker);
-    const int end = html.indexOf(end_marker);
+    int start = html.indexOf(start_marker);
 
-    if (start >= 0 && end > start) {
-        return html.mid(
-            start + start_marker.size(),
-            end - start - start_marker.size());
+    if (start >= 0) {
+        start += start_marker.size();
+    } else {
+        /*
+         * QTextDocumentFragment::toHtml() не всегда ставит
+         * StartFragment (в Qt 6 его может не быть вовсе), но тело
+         * документа всё равно присутствует. Берём содержимое <body>.
+         */
+        start = html.indexOf(
+            QStringLiteral("<body"),
+            Qt::CaseInsensitive);
+
+        if (start >= 0) {
+            start = html.indexOf(QLatin1Char('>'), start);
+            start = start >= 0 ? start + 1 : 0;
+        } else {
+            start = 0;
+        }
     }
 
-    return html;
+    int end = html.indexOf(end_marker);
+
+    if (end < 0 || end < start) {
+        end = html.lastIndexOf(
+            QStringLiteral("</body>"),
+            Qt::CaseInsensitive);
+
+        if (end < start) {
+            end = html.size();
+        }
+    }
+
+    QString fragment = html.mid(start, end - start);
+
+    /*
+     * Выделение внутри списка/таблицы/цитаты Qt оборачивает в
+     * структуру блоков (пустой <p>, <ul><li>, <table><tr><td> и
+     * т.п.). Для мини-документа формулы нужен только inline-HTML:
+     * иначе мини-документ унаследует список и нарисует маркеры
+     * перед числителем, знаменателем и корнем.
+     */
+    static const QRegularExpression empty_paragraph(
+        QStringLiteral(
+            "<p\\b[^>]*>(?:\\s|&nbsp;|<br\\s*/?>)*</p>"),
+        QRegularExpression::CaseInsensitiveOption);
+
+    fragment.remove(empty_paragraph);
+
+    static const QRegularExpression block_tags(
+        QStringLiteral(
+            "</?(?:p|li|ul|ol|h[1-6]|blockquote|table|tbody|thead|tr|td|th)\\b[^>]*>"),
+        QRegularExpression::CaseInsensitiveOption);
+
+    fragment.remove(block_tags);
+
+    return fragment.trimmed();
 }
 
 /*
