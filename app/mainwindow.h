@@ -40,6 +40,7 @@ protected:
 private slots:
     void newTab();
     void openFile();
+    void openDirectory(const QString &initialPath = QString());
     void closeTab(int index = -1);
     void showSettings();
     void saveCurrentTab();

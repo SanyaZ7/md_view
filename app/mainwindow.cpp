@@ -2,6 +2,8 @@
 #include "settingsdialog.h"
 #include "editorwidget.h"       // новый заголовок
 #include "SearchPanel.h"
+#include "OpenDirectoryDialog.h"
+#include "DirectoryTreeWidget.h"
 #include "highlight.h"
 #include "ui_mainwindow.h"
 
@@ -117,6 +119,8 @@ MainWindow::MainWindow(QWidget *parent)
             this, &MainWindow::newTab);
     connect(ui->actionOpen, &QAction::triggered,
             this, &MainWindow::openFile);
+    connect(ui->actionOpenDirectory, &QAction::triggered,
+            this, [this]() { openDirectory(); });
     connect(ui->actionClose, &QAction::triggered,
             this, &MainWindow::closeTab);
     connect(ui->actionSettings, &QAction::triggered,
@@ -160,6 +164,13 @@ void MainWindow::dropEvent(QDropEvent *event)
         QString filePath = url.toLocalFile();
         if (filePath.isEmpty()) {
             continue;
+        }
+
+        // Каталог — открываем диалог «Открыть каталог» с заполненным путём.
+        if (QFileInfo(filePath).isDir()) {
+            openDirectory(filePath);
+            event->acceptProposedAction();
+            return;
         }
 
         DropKind kind = classifyDroppedFile(filePath);
@@ -243,6 +254,53 @@ void MainWindow::openFile()
     }
 
     addTab(filePath);
+}
+
+void MainWindow::openDirectory(const QString &initialPath)
+{
+    OpenDirectoryDialog dialog(this);
+
+    if (!initialPath.isEmpty()) {
+        dialog.setDirectory(initialPath);
+    }
+
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+
+    const QString path = dialog.selectedDirectory();
+    if (path.isEmpty()) {
+        return;
+    }
+
+    DirectoryTreeWidget tree;
+    const QString content = tree.buildText(path,
+                dialog.selectedExtensions(),
+                dialog.selectedDateExtensions(),
+                dialog.showFolders(),
+                dialog.showFolderDate(),
+                dialog.selectedStyle());
+
+    // Дерево открывается в типовой вкладке EditorWidget: у неё уже есть
+    // номера строк, сохранение и применение настроек.
+    auto *editor = new EditorWidget(this);
+    editor->setPlainText(content);
+    editor->applySettings(m_settings);
+    editor->editor()->document()->setModified(false);
+
+    connect(editor, &EditorWidget::textChangedFlag,
+            this, &MainWindow::onEditorTextChanged);
+    connect(editor->editor()->document(), &QTextDocument::undoAvailable,
+            this, &MainWindow::updateUndoRedoActions);
+    connect(editor->editor()->document(), &QTextDocument::redoAvailable,
+            this, &MainWindow::updateUndoRedoActions);
+
+    const QFileInfo info(path);
+    const int index = ui->tabWidget->addTab(editor, info.fileName());
+    ui->tabWidget->setCurrentIndex(index);
+
+    updateStatusBar();
+    updateUndoRedoActions();
 }
 
 void MainWindow::openFileInRenderMode(const QString &filePath)

@@ -165,6 +165,13 @@ set(PROJECT_SOURCES
     app/settingsdialog.h
     app/settingsdialog.ui
 
+    app/OpenDirectoryDialog.cpp
+    app/OpenDirectoryDialog.h
+    app/OpenDirectoryDialog.ui
+
+    app/DirectoryTreeWidget.cpp
+    app/DirectoryTreeWidget.h
+
     # Markdown preview subsystem
     markdown/MarkdownGraphicsView.cpp
     markdown/MarkdownGraphicsView.h

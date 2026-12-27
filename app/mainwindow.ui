@@ -40,6 +40,7 @@
     <addaction name="actionNew"/>
     <addaction name="separator"/>
     <addaction name="actionOpen"/>
+    <addaction name="actionOpenDirectory"/>
     <addaction name="actionSave"/>
     <addaction name="actionSaveAll"/>
     <addaction name="separator"/>
@@ -96,6 +97,17 @@
     <property name="shortcut">
       <string>Ctrl+O</string>
     </property>
+  </action>
+  <action name="actionOpenDirectory">
+   <property name="text">
+    <string>Открыть каталог…</string>
+   </property>
+   <property name="toolTip">
+    <string>Показать структуру каталога в новой вкладке</string>
+   </property>
+   <property name="shortcut">
+    <string>Ctrl+Shift+O</string>
+   </property>
   </action>
   <action name="actionSave">
    <property name="text">
