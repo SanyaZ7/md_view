@@ -9,8 +9,11 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QString>
+#include <QTextBlock>
+#include <QTextCharFormat>
 #include <QTextDocument>
 #include <QTextFormat>
+#include <QTextFragment>
 
 namespace {
 
@@ -41,13 +44,34 @@ struct FracGeom {
     qreal descent = 0.0;
 };
 
-FracGeom fractionGeometry(const QString& num, const QString& den, const QSizeF& num_size, const QSizeF& den_size, const QFont& base_font, qreal gap)
+/*
+ * Вертикальные границы части дроби. ascent берётся из раскладки
+ * мини-документа, а descent считается по фактическому содержимому
+ * (а не по высоте строки): высокие inline-объекты (\sqrt, \hat,
+ * \overline) при AlignMiddle получают симметричный пустой descent,
+ * который иначе раздвигает числитель и знаменатель.
+ */
+struct PartBox {
+    qreal width = 0.0;
+    qreal ascent = 0.0;
+    qreal descent = 0.0;
+};
+
+qreal visualDescent(const QString& html, const QFont& font, qreal gap);
+PartBox measureFractionPart(const QString& html, const QFont& font, qreal gap);
+
+FracGeom fractionGeometry(const QString& num, const QString& den, const PartBox& num_box, const PartBox& den_box, const QFont& base_font, qreal gap)
 {
     FracGeom geom;
 
     if (math::containsNestedMath(num) || math::containsNestedMath(den)) {
-        geom.bar_offset = den_size.height() + gap;
-        geom.height = num_size.height() + den_size.height() + gap * 2.0;
+        /*
+         * Вложенная часть высокая, поэтому знаменатель ставится низом
+         * на базовую линию (descent == 0). Зазоры считаются от
+         * визуальных границ частей, а не от полной высоты мини-документа.
+         */
+        geom.bar_offset = den_box.ascent + den_box.descent + gap;
+        geom.height = geom.bar_offset + num_box.ascent + num_box.descent + gap;
         geom.descent = 0.0;
     } else {
         /*
@@ -59,11 +83,76 @@ FracGeom fractionGeometry(const QString& num, const QString& den, const QSizeF& 
         const qreal math_axis = base_fm.xHeight() * 0.5;
 
         geom.bar_offset = math_axis;
-        geom.height = math_axis + gap + num_size.height();
-        geom.descent = gap + den_size.height() - math_axis;
+        geom.height = math_axis + gap + num_box.ascent + num_box.descent;
+        geom.descent = gap + den_box.ascent + den_box.descent - math_axis;
     }
 
     return geom;
+}
+
+PartBox measureFractionPart(const QString& html, const QFont& font, qreal gap)
+{
+    const math::PartMetrics metrics = math::measurePart(html, font);
+
+    PartBox box;
+    box.width = metrics.size.width();
+    box.ascent = metrics.ascent;
+    box.descent = visualDescent(html, font, gap);
+
+    return box;
+}
+
+/*
+ * Фактический выступ мини-документа под базовую линию. Для обычного
+ * текста это descent шрифта; для inline-объектов учитывается низ их
+ * содержимого, а не завышенный (симметричный) descent их rect.
+ */
+qreal visualDescent(const QString& html, const QFont& font, qreal gap)
+{
+    qreal descent = QFontMetricsF(font).descent();
+
+    std::unique_ptr<QTextDocument> document(math::minidoc::create(html, font));
+    document->setTextWidth(-1.0);
+
+    const int sqrt_type = math::objectTypeId(math::Kind::Sqrt);
+    const int hat_type = math::objectTypeId(math::Kind::Hat);
+    const int overline_type = math::objectTypeId(math::Kind::Overline);
+    const int frac_type = math::objectTypeId(math::Kind::Frac);
+
+    for (QTextBlock block = document->begin(); block.isValid(); block = block.next()) {
+        for (QTextBlock::iterator it = block.begin(); !it.atEnd(); ++it) {
+            const QTextFragment fragment = it.fragment();
+
+            if (!fragment.isValid()) {
+                continue;
+            }
+
+            const QTextCharFormat format = fragment.charFormat();
+            const int type = format.objectType();
+
+            if (type == QTextFormat::NoObject) {
+                continue;
+            }
+
+            if (type == sqrt_type || type == hat_type || type == overline_type) {
+                const QString content = format.property(math::prop::Content).toString();
+
+                descent = qMax(descent, visualDescent(content, font, gap));
+            } else if (type == frac_type) {
+                const QString num = format.property(math::prop::FracNum).toString();
+                const QString den = format.property(math::prop::FracDen).toString();
+
+                const PartBox num_box = measureFractionPart(num, font, gap);
+                const PartBox den_box = measureFractionPart(den, font, gap);
+
+                const FracGeom geom = fractionGeometry(num, den, num_box, den_box, font, gap);
+
+                descent = qMax(descent, geom.descent);
+            }
+        }
+    }
+
+    return descent;
 }
 
 } // namespace
@@ -79,17 +168,6 @@ OverlineObject::OverlineObject() = default;
 OperatorObject::OperatorObject() = default;
 
 MatrixObject::MatrixObject() = default;
-
-QSizeF FractionObject::measurePart(const QString& html, const QTextFormat& format)
-{
-    const QFont part_font = math::minidoc::scaledFont(format.toCharFormat().font(), 0.9);
-
-    std::unique_ptr<QTextDocument> part_document(math::minidoc::create(html, part_font));
-
-    part_document->setTextWidth(-1.0);
-
-    return part_document->documentLayout()->documentSize();
-}
 
 FractionObject* FractionObject::instance()
 {
@@ -109,12 +187,14 @@ QSizeF FractionObject::intrinsicSize(QTextDocument* document, int, const QTextFo
     const QString cache_key = QStringLiteral("frac-size|") + base_font.key() + QLatin1Char('|') + (math::isMiddleAligned(format) ? QLatin1Char('1') : QLatin1Char('0')) + QLatin1Char('|') + num + QLatin1Char('|') + den;
 
     return math::cachedSize(cache_key, [&]() -> QSizeF {
-        const QSizeF num_size = measurePart(num, format);
-        const QSizeF den_size = measurePart(den, format);
+        const QFont part_font = math::minidoc::scaledFont(base_font, 0.9);
 
-        const FracGeom geom = fractionGeometry(num, den, num_size, den_size, base_font, kFracBarGap);
+        const PartBox num_box = measureFractionPart(num, part_font, kFracBarGap);
+        const PartBox den_box = measureFractionPart(den, part_font, kFracBarGap);
 
-        const qreal width = qMax(num_size.width(), den_size.width()) + kFracHPad * 2.0;
+        const FracGeom geom = fractionGeometry(num, den, num_box, den_box, base_font, kFracBarGap);
+
+        const qreal width = qMax(num_box.width, den_box.width) + kFracHPad * 2.0;
 
         const qreal height = math::isMiddleAligned(format)
             ? math::middleAlignedHeight(geom.height, geom.descent, base_font)
@@ -142,41 +222,42 @@ void FractionObject::drawObject(QPainter* painter, const QRectF& rect, QTextDocu
         num_document->setTextWidth(-1.0);
         den_document->setTextWidth(-1.0);
 
-        const QSizeF num_size = num_document->documentLayout()->documentSize();
-        const QSizeF den_size = den_document->documentLayout()->documentSize();
+        const PartBox num_box = measureFractionPart(num, part_font, kFracBarGap);
+        const PartBox den_box = measureFractionPart(den, part_font, kFracBarGap);
 
         /*
          * Геометрия дроби берётся из fractionGeometry() — того же
          * расчёта, что и в intrinsicSize(), поэтому измерение и
-         * отрисовка не разъезжаются. bar_offset задаёт высоту черты над
-         * базовой линией строки: для простой дроби это math axis (дробь
-         * садится ровно на текст), для составной — весь контент вписан
-         * в rect без перекрытия нижнего блока.
+         * отрисовка не разъезжаются. Части позиционируются по их
+         * базовым линиям: зазор до черты отсчитывается от визуальных
+         * ascent/descent, а не от полной высоты мини-документа.
          */
-        const FracGeom geom = fractionGeometry(num, den, num_size, den_size, base_font, kFracBarGap);
+        const FracGeom geom = fractionGeometry(num, den, num_box, den_box, base_font, kFracBarGap);
 
         const qreal baseline = math::isMiddleAligned(format) ? math::middleAlignedBaseline(r, base_font) : r.bottom();
         const qreal bar_y = baseline - geom.bar_offset;
-        const qreal num_top = bar_y - kFracBarGap - num_size.height();
-        const qreal den_top = bar_y + kFracBarGap;
+        const qreal num_baseline = bar_y - kFracBarGap - num_box.descent;
+        const qreal num_top = num_baseline - num_box.ascent;
+        const qreal den_baseline = bar_y + kFracBarGap + den_box.ascent;
+        const qreal den_top = den_baseline - den_box.ascent;
 
         p.save();
         p.setPen(p.pen().color());
 
         // Числитель по центру.
         p.save();
-        p.translate(r.left() + (r.width() - num_size.width()) / 2.0, num_top);
+        p.translate(r.left() + (r.width() - num_box.width) / 2.0, num_top);
         math::minidoc::paint(&p, num_document.get());
         p.restore();
 
         // Знаменатель по центру.
         p.save();
-        p.translate(r.left() + (r.width() - den_size.width()) / 2.0, den_top);
+        p.translate(r.left() + (r.width() - den_box.width) / 2.0, den_top);
         math::minidoc::paint(&p, den_document.get());
         p.restore();
 
         // Горизонтальная черта между числителем и знаменателем.
-        const qreal bar_half = qMax(num_size.width(), den_size.width()) / 2.0;
+        const qreal bar_half = qMax(num_box.width, den_box.width) / 2.0;
         p.drawLine(QLineF(r.center().x() - bar_half, bar_y, r.center().x() + bar_half, bar_y));
 
         p.restore();

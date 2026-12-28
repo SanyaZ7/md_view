@@ -50,12 +50,8 @@ public:
 private:
     FractionObject();
 
-    QSizeF measurePart(
-        const QString& html,
-        const QTextFormat& format);
-
     static const int kFracHPad = 4;
-    static const int kFracBarGap = 4;
+    static const int kFracBarGap = 2;
 };
 
 class SqrtObject : public QObject, public QTextObjectInterface
