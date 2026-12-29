@@ -145,6 +145,12 @@ int objectTypeId(Kind kind)
         return QTextFormat::UserObject + 6;
     case Kind::Matrix:
         return QTextFormat::UserObject + 7;
+    case Kind::BigOp:
+        return QTextFormat::UserObject + 8;
+    case Kind::Delimiter:
+        return QTextFormat::UserObject + 9;
+    case Kind::Script:
+        return QTextFormat::UserObject + 10;
     }
 
     return QTextFormat::UserObject + 1;

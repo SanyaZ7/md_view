@@ -34,6 +34,20 @@ static inline bool ends_with_space_command(const AstNode& node) {
  *
  * \log x и \sin x, наоборот, остаются с пробелом: это имя функции и отдельный аргумент.
  */
+/*
+ * True, если «правый край» выражения — закрывающая скобка группы:
+ * `(n+1)(2n+1)` разбирается как `(n+1) * (2n+1)`, а `n(n+1)(2n+1)`
+ * — как `(n * (n+1)) * (2n+1)`, поэтому проверка идёт по правым
+ * операндам вложенного неявного умножения.
+ */
+static inline bool ends_with_closing_group(const AstNode& node) {
+    if (const Group* group = dynamic_cast<const Group*>(&node)) return group->close == ")";
+    if (const BinaryOperation* binary = dynamic_cast<const BinaryOperation*>(&node)) {
+        return binary->operation == "*" && binary->right && ends_with_closing_group(*binary->right);
+    }
+    return false;
+}
+
 static inline bool is_tight_pair(const AstNode& left_node, const AstNode& right_node) {
     if (const CommandWithArgument* command = dynamic_cast<const CommandWithArgument*>(&left_node)) {
         return is_formatting_name(command->name);
@@ -41,6 +55,20 @@ static inline bool is_tight_pair(const AstNode& left_node, const AstNode& right_
 
     if (const CommandNode* command = dynamic_cast<const CommandNode*>(&right_node)) return is_space_command(command->name);
     if (ends_with_space_command(left_node)) return true;
+
+    /*
+     * Функция или выражение перед "(" пишется слитно: f(x, y), n(n+1), \max(a,b).
+     * Но после закрывающей скобки перед следующей открывающей остаётся
+     * тонкий пробел: (n+1)(2n+1) не слипается.
+     */
+    if (const Group* group = dynamic_cast<const Group*>(&right_node)) {
+        if (group->open == "(") return !ends_with_closing_group(left_node);
+    }
+
+    /*
+     * Цифра перед буквой или скобкой пишется слитно: 2n, 2(n+1).
+     */
+    if (dynamic_cast<const Number*>(&left_node)) return true;
 
     if (const CommandNode* command = dynamic_cast<const CommandNode*>(&left_node)) {
         /* \{ перед матрицей (система с \left\{ \begin{aligned}) пишется слитно. */
@@ -53,7 +81,21 @@ static inline bool is_tight_pair(const AstNode& left_node, const AstNode& right_
     return false;
 }
 
-static std::string render_node(const AstNode& node);
+/*
+ * Режим набора формулы: display включается для блочных формул
+ * ($...$). В нём крупные операторы увеличиваются, пределы \sum и
+ * \lim ставятся сверху/снизу, а дроби набираются полным размером.
+ */
+struct RenderContext {
+    bool display = false;
+    /*
+     * compact включается внутри пределов и индексов: там операторы
+     * набираются без пробелов (i=1, а не i = 1), как в TeX.
+     */
+    bool compact = false;
+};
+
+static std::string render_node(const AstNode& node, const RenderContext& ctx);
 
 /*
  * У окружения нет собственных разделителей (matrix/aligned/align/array):
@@ -77,6 +119,11 @@ static std::string render_matrix_environment(
     const std::string& left_override,
     const std::string& right_override)
 {
+    /*
+     * Ячейки матрицы в TeX набираются text-стилем, поэтому внутри них
+     * не включаем display-режим даже для блочной формулы.
+     */
+    const RenderContext cell_context{false};
     /*
      * U+E065 открывает спецификацию колонок array (c|c) перед
      * общим разделителем U+E064. U+E066 — отметка \hline в начале
@@ -110,7 +157,7 @@ static std::string render_matrix_environment(
         const std::vector<AstNodePtr>& row = matrix.rows[r];
         for (std::size_t c = 0; c < row.size(); ++c) {
             if (c != 0) result += encode_pua_marker(0xE063);
-            if (row[c]) result += render_node(*row[c]);
+            if (row[c]) result += render_node(*row[c], cell_context);
         }
     }
 
@@ -119,7 +166,111 @@ static std::string render_matrix_environment(
     return result + encode_pua_marker(0xE061);
 }
 
-static inline std::string render_node(const AstNode& node) {
+/*
+ * Маркер крупного оператора:
+ *
+ *   U+E070 <символ> U+E071 <режим> U+E072 <нижний предел> U+E073 <верхний предел> U+E074
+ *
+ * Режим: 'a' — пределы сверху/снизу, глиф увеличен (\sum);
+ *        'b' — пределы сверху/снизу, глиф обычный (\lim);
+ *        's' — пределы справа, глиф увеличен (\int).
+ */
+static std::string big_operator_marker(const std::string& symbol, char mode,
+                                       const std::string& low, const std::string& high)
+{
+    return encode_pua_marker(0xE070) + escape_html(symbol) + encode_pua_marker(0xE071) + std::string(1, mode) +
+           encode_pua_marker(0xE072) + low + encode_pua_marker(0xE073) + high + encode_pua_marker(0xE074);
+}
+
+/*
+ * Маркер степени/индекса:
+ *
+ *   U+E090 <режим 'u'|'d'> U+E091 <HTML> U+E092
+ *
+ * Внешний слой рисует содержимое скриптовым размером 0.7
+ * с управляемой посадкой (как в TeX), а не через <sup>/<sub>.
+ */
+static std::string script_marker(char mode, const std::string& html)
+{
+    return encode_pua_marker(0xE090) + std::string(1, mode) + encode_pua_marker(0xE091) + html +
+           encode_pua_marker(0xE092);
+}
+
+/*
+ * Маркер пары скриптов (нижний + верхний столбиком):
+ *
+ *   U+E093 <нижний HTML> U+E094 <верхний HTML> U+E095
+ */
+static std::string script_pair_marker(const std::string& low, const std::string& high)
+{
+    return encode_pua_marker(0xE093) + low + encode_pua_marker(0xE094) + high + encode_pua_marker(0xE095);
+}
+
+static char operator_mode(const std::string& name)
+{
+    if (is_integral_operator_name(name)) return 's';
+    if (is_big_operator_name(name)) return 'a';
+    return 'b';
+}
+
+/*
+ * Маркер растяжимых скобок:
+ *
+ *   U+E075 U+E076 <левая> U+E077 <правая> U+E078 <содержимое> U+E079
+ */
+static std::string delimiter_marker(const std::string& left, const std::string& right, const std::string& content)
+{
+    return encode_pua_marker(0xE075) + encode_pua_marker(0xE076) + escape_html(left) +
+           encode_pua_marker(0xE077) + escape_html(right) + encode_pua_marker(0xE078) + content +
+           encode_pua_marker(0xE079);
+}
+
+/*
+ * Достаёт из узла Power/Subscript оператор с его пределами.
+ * Возвращает true, если база цепочки — команда; имя проверяет вызывающий.
+ */
+static bool extract_scripted_operator(const AstNode& node, std::string* name,
+                                      const AstNode** low, const AstNode** high)
+{
+    *low = nullptr;
+    *high = nullptr;
+
+    if (const Power* power = dynamic_cast<const Power*>(&node)) {
+        *high = power->exponent.get();
+        if (const Subscript* sub = dynamic_cast<const Subscript*>(power->base.get())) {
+            if (const CommandNode* command = dynamic_cast<const CommandNode*>(sub->base.get())) {
+                *name = command->name;
+                *low = sub->index.get();
+                return true;
+            }
+        }
+        if (const CommandNode* command = dynamic_cast<const CommandNode*>(power->base.get())) {
+            *name = command->name;
+            return true;
+        }
+        return false;
+    }
+
+    if (const Subscript* sub = dynamic_cast<const Subscript*>(&node)) {
+        *low = sub->index.get();
+        if (const Power* power = dynamic_cast<const Power*>(sub->base.get())) {
+            if (const CommandNode* command = dynamic_cast<const CommandNode*>(power->base.get())) {
+                *name = command->name;
+                *high = power->exponent.get();
+                return true;
+            }
+        }
+        if (const CommandNode* command = dynamic_cast<const CommandNode*>(sub->base.get())) {
+            *name = command->name;
+            return true;
+        }
+        return false;
+    }
+
+    return false;
+}
+
+static inline std::string render_node(const AstNode& node, const RenderContext& ctx) {
     /*
      * Число.
      */
@@ -160,7 +311,19 @@ static inline std::string render_node(const AstNode& node) {
             }
         }
 
-        const std::string content = group->content ? render_node(*group->content) : std::string();
+        const std::string content = group->content ? render_node(*group->content, ctx) : std::string();
+
+        /*
+         * Скобки от \left...\right в display-режиме передаются внешнему
+         * слою как растяжимый объект: он натягивает их на высоту
+         * содержимого (дроби, матрицы, суммы с пределами).
+         */
+        if (ctx.display && group->stretchy &&
+            (group->open == "(" || group->open == "[" || group->open == "|" ||
+             group->close == ")" || group->close == "]" || group->close == "|")) {
+            return delimiter_marker(group->open, group->close, content);
+        }
+
         return escape_html(group->open) + content + escape_html(group->close);
     }
 
@@ -177,6 +340,15 @@ static inline std::string render_node(const AstNode& node) {
          * Команды пробелов отдают готовый HTML, поэтому экранирование к ним не применяется.
          */
         if (is_space_command(command->name)) return space_command_html(command->name);
+
+        /*
+         * Крупный оператор без пределов в display-режиме всё равно
+         * рисуется увеличенным (\sum, \int).
+         */
+        if (ctx.display && is_limits_operator_name(command->name)) {
+            return big_operator_marker(command_symbol(command->name), operator_mode(command->name),
+                                       std::string(), std::string());
+        }
 
         const std::string symbol = command_symbol(command->name);
         if (!symbol.empty()) return escape_html(symbol);
@@ -198,7 +370,7 @@ static inline std::string render_node(const AstNode& node) {
      */
     if (const CommandWithArgument* command = dynamic_cast<const CommandWithArgument*>(&node)) {
         const std::string& name = command->name;
-        const std::string argument = command->argument ? render_node(*command->argument) : std::string();
+        const std::string argument = command->argument ? render_node(*command->argument, ctx) : std::string();
 
         if (name == "hat") {
             /*
@@ -282,9 +454,9 @@ static inline std::string render_node(const AstNode& node) {
          * с обычным отступом оператора, чтобы не прижиматься к операнду.
          */
         if (unary->operation == '=') {
-            return "<span class=\"math-op\"> " + axis_operator_marker("=") + " </span>" + render_node(*unary->operand);
+            return "<span class=\"math-op\"> " + axis_operator_marker("=") + " </span>" + render_node(*unary->operand, ctx);
         }
-        return axis_operator_marker(std::string(1, unary->operation)) + render_node(*unary->operand);
+        return axis_operator_marker(std::string(1, unary->operation)) + render_node(*unary->operand, ctx);
     }
 
     /*
@@ -327,8 +499,8 @@ static inline std::string render_node(const AstNode& node) {
             }
         }
 
-        const std::string left = render_node(*binary->left);
-        const std::string right = render_node(*binary->right);
+        const std::string left = render_node(*binary->left, ctx);
+        const std::string right = render_node(*binary->right, ctx);
 
         /*
          * ВАЖНО:
@@ -351,15 +523,31 @@ static inline std::string render_node(const AstNode& node) {
              * символам токена, а сохранил как литеральный текст. MarkdownGraphicsView извлечёт их и отрисует дробь
              * inline-объектом (QTextObjectInterface), который не вызывает переноса строки.
              */
+            /*
+             * Числитель и знаменатель передаются как HTML, без экранирования: внешний слой перечитывает
+             * их в мини-документе объекта, где теги <i>, <sub>, <sup> и вложенные маркеры снова обрабатываются штатно.
+             *
+             * В display-режиме дробь передаётся отдельными маркерами
+             * U+E080..U+E082: внешний слой набирает её полным размером,
+             * а не уменьшенным inline-размером. Части дроби всегда
+             * набираются text-стилем, поэтому display внутри них
+             * выключается.
+             */
+            const RenderContext part_context{false};
+            const std::string numerator = render_node(*binary->left, part_context);
+            const std::string denominator = render_node(*binary->right, part_context);
+
+            if (ctx.display) {
+                return encode_pua_marker(0xE080) + numerator + encode_pua_marker(0xE081) +
+                       denominator + encode_pua_marker(0xE082);
+            }
+
             const char16_t frac_begin = 0xE000;
             const char16_t frac_sep = 0xE001;
             const char16_t frac_end = 0xE002;
 
-            /*
-             * Числитель и знаменатель передаются как HTML, без экранирования: внешний слой перечитывает
-             * их в мини-документе объекта, где теги <i>, <sub>, <sup> и вложенные маркеры снова обрабатываются штатно.
-             */
-            return encode_fraction_marker(frac_begin) + left + encode_fraction_marker(frac_sep) + right + encode_fraction_marker(frac_end);
+            return encode_fraction_marker(frac_begin) + numerator + encode_fraction_marker(frac_sep) +
+                   denominator + encode_fraction_marker(frac_end);
         }
 
         /*
@@ -369,6 +557,7 @@ static inline std::string render_node(const AstNode& node) {
          */
         if (binary->operation == "*") {
             if (is_tight_pair(*binary->left, *binary->right)) return left + right;
+            if (ctx.compact) return left + right;
             return left + "<span class=\"math-mul\">&#8239;</span>" + right;
         }
 
@@ -376,13 +565,18 @@ static inline std::string render_node(const AstNode& node) {
          * Запятая: разделитель аргументов, а не оператор.
          * Идёт сразу за левым операндом, отделена от него обычным пробелом.
          */
-        if (binary->operation == ",") return left + "<span class=\"math-op\">,</span> " + right;
+        if (binary->operation == ",") {
+            if (ctx.compact) return left + "," + right;
+            return left + "<span class=\"math-op\">,</span>&#160;" + right;
+        }
 
         /*
          * Операторы на математической оси (=, +, -) передаются внешнему слою маркерами, чтобы выровнять их
          * по середине x-height. Слэш / сидит на базовой линии и остаётся обычным текстом.
+         * В пределах и индексах (compact) пробелы вокруг оператора не ставятся: i=1.
          */
         if (binary->operation == "+" || binary->operation == "-" || binary->operation == "=") {
+            if (ctx.compact) return left + axis_operator_marker(binary->operation) + right;
             return left + "<span class=\"math-op\"> " + axis_operator_marker(binary->operation) + " </span>" + right;
         }
 
@@ -393,6 +587,7 @@ static inline std::string render_node(const AstNode& node) {
          *
          * Обычное деление отображается горизонтально, а не таблицей.
          */
+        if (ctx.compact) return left + escape_html(binary->operation) + right;
         return left + "<span class=\"math-op\"> " + escape_html(binary->operation) + " </span>" + right;
     }
 
@@ -402,15 +597,73 @@ static inline std::string render_node(const AstNode& node) {
      * Тонкий пробел в начале <sup> отодвигает показатель вправо на ~2px, чтобы он не сливался с курсивной
      * буквой (в Qt HTML нет другого способа задать отступ внутри inline-элемента: padding/margin игнорируются).
      */
-    if (const Power* power = dynamic_cast<const Power*>(&node)) {
-        return render_node(*power->base) + "<sup>&#8201;" + render_node(*power->exponent) + "</sup>";
-    }
+    if (dynamic_cast<const Power*>(&node) || dynamic_cast<const Subscript*>(&node)) {
+        /*
+         * В display-режиме \sum, \int, \lim и подобные операторы
+         * передаются внешнему слою целиком вместе с пределами:
+         * он рисует крупный глиф и ставит пределы сверху/снизу
+         * (у \sum, \lim) или справа (у \int).
+         */
+        if (ctx.display) {
+            std::string name;
+            const AstNode* low = nullptr;
+            const AstNode* high = nullptr;
+            if (extract_scripted_operator(node, &name, &low, &high) && is_limits_operator_name(name)) {
+                const RenderContext script_context{false, true};
+                const std::string low_html = low ? render_node(*low, script_context) : std::string();
+                const std::string high_html = high ? render_node(*high, script_context) : std::string();
+                return big_operator_marker(command_symbol(name), operator_mode(name), low_html, high_html);
+            }
+        }
 
-    /*
-     * Нижний индекс.
-     */
-    if (const Subscript* subscript = dynamic_cast<const Subscript*>(&node)) {
-        return render_node(*subscript->base) + "<sub>" + render_node(*subscript->index) + "</sub>";
+        /*
+         * Пределы, показатели и индексы набираются компактно (без
+         * пробелов вокруг операторов: i=1), а сам скрипт передаётся
+         * внешнему слою маркером: он рисует его скриптовым размером
+         * с плотной посадкой вместо <sup>/<sub>, которые Qt уменьшает
+         * до ~0.58 и далеко отрывает от основания.
+         */
+        const RenderContext script_context{false, true};
+
+        /*
+         * Пара «нижний индекс + верхний индекс» у одного основания
+         * (a_i^2, \right]_a^b) набирается столбиком: оба скрипта
+         * в одном объекте, выровненные по ширине, а не друг за другом.
+         */
+        {
+            const AstNode* base = nullptr;
+            const AstNode* low = nullptr;
+            const AstNode* high = nullptr;
+
+            if (const Power* power = dynamic_cast<const Power*>(&node)) {
+                if (const Subscript* sub = dynamic_cast<const Subscript*>(power->base.get())) {
+                    base = sub->base.get();
+                    low = sub->index.get();
+                    high = power->exponent.get();
+                }
+            } else if (const Subscript* sub = dynamic_cast<const Subscript*>(&node)) {
+                if (const Power* power = dynamic_cast<const Power*>(sub->base.get())) {
+                    base = power->base.get();
+                    low = sub->index.get();
+                    high = power->exponent.get();
+                }
+            }
+
+            if (base && low && high) {
+                const std::string low_html = render_node(*low, script_context);
+                const std::string high_html = render_node(*high, script_context);
+                return render_node(*base, ctx) + script_pair_marker(low_html, high_html);
+            }
+        }
+
+        if (const Power* power = dynamic_cast<const Power*>(&node)) {
+            return render_node(*power->base, ctx) + script_marker('u',
+                   render_node(*power->exponent, script_context));
+        }
+
+        const Subscript* subscript = dynamic_cast<const Subscript*>(&node);
+        return render_node(*subscript->base, ctx) + script_marker('d',
+               render_node(*subscript->index, script_context));
     }
 
     /*
@@ -432,7 +685,7 @@ static inline std::string render_node(const AstNode& node) {
     return escape_html(node.to_string());
 }
 
-std::string render_inline_formula(const std::string& source) {
+static std::string render_formula(const std::string& source, bool display) {
     /*
      * Lexer ожидает математические delimiters. Поэтому исходную inline-формулу оборачиваем в одиночные долларовые delimiters.
      */
@@ -447,12 +700,19 @@ std::string render_inline_formula(const std::string& source) {
 
     if (!errors.empty() || formulas.empty()) return inline_error_html(source, errors);
 
+    const RenderContext ctx{display};
     std::string rendered;
     for (const AstNodePtr& formula : formulas) {
         if (!formula) return inline_error_html(source, errors);
-        rendered += render_node(*formula);
+        rendered += render_node(*formula, ctx);
     }
 
+    return rendered;
+}
+
+std::string render_inline_formula(const std::string& source) {
+    const std::string rendered = render_formula(source, false);
+    if (rendered.find("class=\"math-error\"") != std::string::npos) return rendered;
     return std::string("<span class=\"math-inline\" style=\"white-space:nowrap;\">") + rendered + "</span>";
 }
 
@@ -502,23 +762,21 @@ std::string render_block_formula(const std::string& source) {
     }
 
     single_line = trim(single_line);
-    const std::string inline_result = render_inline_formula(single_line);
+    const std::string content = render_formula(single_line, true);
 
-    if (inline_result.find("class=\"math-error\"") != std::string::npos) {
+    if (content.find("class=\"math-error\"") != std::string::npos) {
         std::vector<std::string> errors;
         errors.push_back("Ошибка математической формулы");
         return block_error_html(source, errors);
     }
 
-    const std::size_t content_start = inline_result.find('>');
-    const std::size_t content_end = inline_result.rfind("</span>");
-
-    if (content_start == std::string::npos || content_end == std::string::npos || content_end <= content_start) {
-        return std::string("<div class=\"math-block\" style=\"margin:12px 0;text-align:center;\">") + inline_result + "</div>";
-    }
-
-    const std::string content = inline_result.substr(content_start + 1, content_end - content_start - 1);
-    return std::string("<div class=\"math-block\" style=\"margin:12px 0;text-align:center;\">") + content + "</div>";
+    /*
+     * Отступ сверху/снизу уменьшен до 6px: строка с высоким
+     * AlignMiddle-объектом уже резервирует место под выступы
+     * (включая лишний descent), и прежние 12px давали большие
+     * пустые поля между соседними блочными формулами.
+     */
+    return std::string("<div class=\"math-block\" style=\"margin:6px 0;text-align:center;\">") + content + "</div>";
 }
 
 } // namespace math_ast

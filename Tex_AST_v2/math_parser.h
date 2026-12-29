@@ -39,9 +39,9 @@ private:
     AstNodePtr parse_identifier();
     AstNodePtr parse_greek();
     AstNodePtr parse_command();
-    AstNodePtr parse_parentheses();
-    AstNodePtr parse_brackets();
-    AstNodePtr parse_module();
+    AstNodePtr parse_parentheses(bool stretchy);
+    AstNodePtr parse_brackets(bool stretchy);
+    AstNodePtr parse_module(bool stretchy);
     AstNodePtr parse_braces();
     AstNodePtr parse_environment();
 

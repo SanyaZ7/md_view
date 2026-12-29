@@ -16,6 +16,12 @@ class QTextDocument;
 
 namespace math {
 
+/*
+ * Скриптовый масштаб (пределы, показатели, индексы). В TeX это ~0.7,
+ * но в Qt-отрисовке 0.7 выглядел крупнее эталона — берём 0.56.
+ */
+inline constexpr qreal kScriptScale = 0.56;
+
 /* --- протокол маркеров (значения фиксированы, менять нельзя) --- */
 inline constexpr QChar FracBegin(0xE000);
 inline constexpr QChar FracSep(0xE001);
@@ -54,7 +60,52 @@ inline constexpr QChar MatrixHline(0xE066);
 inline constexpr QChar MatrixLeftDelim(0xE067);
 inline constexpr QChar MatrixRightDelim(0xE068);
 
-enum class Kind : int { Frac, Sqrt, Hat, Operator, Overline, Matrix };
+/*
+ * Крупные операторы (display-режим):
+ *   U+E070 <символ> U+E071 <режим> U+E072 <нижний предел>
+ *   U+E073 <верхний предел> U+E074
+ */
+inline constexpr QChar BigOpBegin(0xE070);
+inline constexpr QChar BigOpMode(0xE071);
+inline constexpr QChar BigOpLow(0xE072);
+inline constexpr QChar BigOpHigh(0xE073);
+inline constexpr QChar BigOpEnd(0xE074);
+
+/*
+ * Растяжимые скобки \left...\right:
+ *   U+E075 U+E076 <левая> U+E077 <правая> U+E078 <содержимое> U+E079
+ */
+inline constexpr QChar DelimiterBegin(0xE075);
+inline constexpr QChar DelimiterLeft(0xE076);
+inline constexpr QChar DelimiterRight(0xE077);
+inline constexpr QChar DelimiterContent(0xE078);
+inline constexpr QChar DelimiterEnd(0xE079);
+
+/*
+ * Дробь в display-режиме (полноразмерная):
+ *   U+E080 <числитель> U+E081 <знаменатель> U+E082
+ */
+inline constexpr QChar DisplayFracBegin(0xE080);
+inline constexpr QChar DisplayFracSep(0xE081);
+inline constexpr QChar DisplayFracEnd(0xE082);
+
+/*
+ * Степень/индекс:
+ *   U+E090 <режим 'u'|'d'> U+E091 <HTML> U+E092
+ */
+inline constexpr QChar ScriptBegin(0xE090);
+inline constexpr QChar ScriptMode(0xE091);
+inline constexpr QChar ScriptEnd(0xE092);
+
+/*
+ * Пара скриптов (нижний + верхний столбиком):
+ *   U+E093 <нижний HTML> U+E094 <верхний HTML> U+E095
+ */
+inline constexpr QChar ScriptPairBegin(0xE093);
+inline constexpr QChar ScriptPairSep(0xE094);
+inline constexpr QChar ScriptPairEnd(0xE095);
+
+enum class Kind : int { Frac, Sqrt, Hat, Operator, Overline, Matrix, BigOp, Delimiter, Script };
 
 /* Корневой диапазон маркеров: begin — открывающий маркер, end — закрывающий. */
 struct Range {
@@ -62,6 +113,8 @@ struct Range {
     int begin = -1;
     int sep = -1;
     int end = -1;
+    /* true для полноразмерной display-дроби (U+E080..U+E082). */
+    bool display = false;
 };
 
 /* Сканер маркеров одним проходом; реализация в MarkdownMathObjects.cpp. */
@@ -77,6 +130,17 @@ namespace prop {
 inline constexpr int FracNum = QTextFormat::UserProperty + 1;
 inline constexpr int FracDen = QTextFormat::UserProperty + 2;
 inline constexpr int Content = QTextFormat::UserProperty + 3;
+/* true для полноразмерной display-дроби. */
+inline constexpr int Display = QTextFormat::UserProperty + 4;
+/* Крупный оператор: режим ('a'/'b'/'s') и пределы. */
+inline constexpr int BigOpMode = QTextFormat::UserProperty + 5;
+inline constexpr int BigOpLow = QTextFormat::UserProperty + 6;
+inline constexpr int BigOpHigh = QTextFormat::UserProperty + 7;
+/* Растяжимые скобки: левый и правый глифы. */
+inline constexpr int DelimLeft = QTextFormat::UserProperty + 8;
+inline constexpr int DelimRight = QTextFormat::UserProperty + 9;
+/* Степень/индекс: режим ('u'/'d'). */
+inline constexpr int ScriptMode = QTextFormat::UserProperty + 10;
 } // namespace prop
 
 /* --- кэши --- */

@@ -325,10 +325,87 @@ static void drawBraceGlyph(QPainter* painter, bool mirrored, const QFont& font, 
     painter->restore();
 }
 
+/*
+ * Квадратные скобки "[", "]" и круглые "(", ")" произвольной высоты.
+ *
+ * Масштабировать глиф по вертикали нельзя: вместе с длиной растёт и
+ * толщина горизонтальных полочек (у квадратных) и дуги (у круглых),
+ * скобки превращаются в толстые бруски. Вместо этого рисуем путь с
+ * постоянной толщиной штриха: вертикальная стойка и короткие полочки
+ * у квадратных, дуга Безье у круглых, прямая у "|". Толщина берётся
+ * от размера шрифта и не зависит от высоты.
+ */
+static void drawBracketGlyph(QPainter* painter, const QString& glyph, const QFont& font,
+                             qreal x, qreal center_y, qreal width, qreal height)
+{
+    if (!painter || width <= 0.0 || height <= 0.0) {
+        return;
+    }
+
+    const qreal top = center_y - height / 2.0;
+    const qreal bottom = center_y + height / 2.0;
+    const qreal stroke = qMax(1.2, font.pointSizeF() * 0.1);
+
+    QPen pen = painter->pen();
+    pen.setWidthF(stroke);
+    pen.setCapStyle(Qt::FlatCap);
+    pen.setJoinStyle(Qt::MiterJoin);
+
+    painter->save();
+    painter->setPen(pen);
+    painter->setBrush(Qt::NoBrush);
+
+    if (glyph == QStringLiteral("|")) {
+        const qreal stem_x = x + width / 2.0;
+        painter->drawLine(QPointF(stem_x, top), QPointF(stem_x, bottom));
+        painter->restore();
+        return;
+    }
+
+    if (glyph == QStringLiteral("[") || glyph == QStringLiteral("]")) {
+        const bool right = (glyph == QStringLiteral("]"));
+        const qreal stem_x = right ? x + width - stroke / 2.0 : x + stroke / 2.0;
+        const qreal arm = qMin(qMax(0.0, width - stroke), height * 0.4);
+        const qreal arm_x = right ? stem_x - arm : stem_x + arm;
+
+        QPainterPath path;
+        path.moveTo(arm_x, top + stroke / 2.0);
+        path.lineTo(stem_x, top + stroke / 2.0);
+        path.lineTo(stem_x, bottom - stroke / 2.0);
+        path.lineTo(arm_x, bottom - stroke / 2.0);
+        painter->drawPath(path);
+        painter->restore();
+        return;
+    }
+
+    if (glyph == QStringLiteral("(") || glyph == QStringLiteral(")")) {
+        const bool right = (glyph == QStringLiteral(")"));
+        const qreal bulge = x + (right ? width : 0.0);
+        const qreal edge = x + (right ? 0.0 : width);
+
+        QPainterPath path;
+        path.moveTo(edge, top);
+        path.cubicTo(bulge, top + height * 0.25, bulge, bottom - height * 0.25,
+                     edge, bottom);
+        painter->drawPath(path);
+        painter->restore();
+        return;
+    }
+
+    painter->restore();
+    drawScaledGlyph(painter, glyph, font, x, center_y, height);
+}
+
 void drawDelimiter(QPainter* painter, const QString& glyph, const QFont& font, qreal x, qreal center_y, qreal width, qreal height)
 {
     if (glyph == QStringLiteral("{") || glyph == QStringLiteral("}")) {
         drawBraceGlyph(painter, glyph == QStringLiteral("}"), font, x, center_y, width, height);
+        return;
+    }
+    if (glyph == QStringLiteral("[") || glyph == QStringLiteral("]") ||
+        glyph == QStringLiteral("(") || glyph == QStringLiteral(")") ||
+        glyph == QStringLiteral("|")) {
+        drawBracketGlyph(painter, glyph, font, x, center_y, width, height);
         return;
     }
     drawScaledGlyph(painter, glyph, font, x, center_y, height);

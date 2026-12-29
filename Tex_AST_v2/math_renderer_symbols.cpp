@@ -53,6 +53,46 @@ bool is_operator_name(const std::string& name) {
 }
 
 /*
+ * Крупные операторы, глиф которых в display-режиме увеличивается.
+ */
+bool is_big_operator_name(const std::string& name) {
+    static const char* const kNames[] = {
+        "sum", "prod", "coprod", "bigcup", "bigcap", "uplus",
+        "int", "iint", "iiint", "oint"
+    };
+
+    for (const char* candidate : kNames) {
+        if (name == candidate) return true;
+    }
+    return false;
+}
+
+/*
+ * Интегралы: у них даже в display-режиме пределы остаются справа
+ * (верхний и нижний индекс), а не над и под знаком.
+ */
+bool is_integral_operator_name(const std::string& name) {
+    return name == "int" || name == "iint" || name == "iiint" || name == "oint";
+}
+
+/*
+ * Операторы, у которых в display-режиме пределы ставятся сверху и
+ * снизу: крупные операторы и \lim-подобные имена функций.
+ */
+bool is_limits_operator_name(const std::string& name) {
+    if (is_big_operator_name(name)) return true;
+
+    static const char* const kNames[] = {
+        "lim", "limsup", "liminf", "max", "min", "sup", "inf", "det", "gcd", "Pr"
+    };
+
+    for (const char* candidate : kNames) {
+        if (name == candidate) return true;
+    }
+    return false;
+}
+
+/*
  * Команды форматирования и акценты: их аргумент примыкает к следующему символу без межсимвольного пробела, как в LaTeX
  * (\mathrm{d}x, \mathbb{R}x, \vec{v}w).
  */

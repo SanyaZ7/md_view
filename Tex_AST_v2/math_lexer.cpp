@@ -6,7 +6,12 @@ namespace math_ast {
 
 Lexer::Lexer(const std::string& source) : source(source) {}
 
-void Lexer::add(TokenKind kind, const std::string& text, size_t position) { tokens.push_back({kind, text, position}); }
+void Lexer::add(TokenKind kind, const std::string& text, size_t position) {
+    Token token{kind, text, position};
+    token.stretchy = pending_stretchy;
+    pending_stretchy = false;
+    tokens.push_back(token);
+}
 
 void Lexer::error(size_t position, const std::string& message) {
   errors.push_back("Лексическая ошибка в позиции " + std::to_string(position) + ": " + message);
@@ -156,7 +161,16 @@ std::vector<Token> Lexer::run() {
        * «неизвестный символ '.'».
        */
       if (name == "left" || name == "right") {
-        if (pos < source.size() && source[pos] == '.') ++pos;
+        /*
+         * Помечаем следующий разделитель как растяжимый. Пустой
+         * разделитель "." (\right. в системах) токена не создаёт.
+         */
+        if (pos < source.size() && source[pos] == '.') {
+          ++pos;
+          pending_stretchy = false;
+        } else {
+          pending_stretchy = true;
+        }
         continue;
       }
 

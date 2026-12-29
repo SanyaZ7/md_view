@@ -184,11 +184,18 @@ QSizeF FractionObject::intrinsicSize(QTextDocument* document, int, const QTextFo
 
     QFont base_font = math::resolveBaseFont(format, document);
 
-    const QString cache_key = QStringLiteral("frac-size|") + base_font.key() + QLatin1Char('|') + (math::isMiddleAligned(format) ? QLatin1Char('1') : QLatin1Char('0')) + QLatin1Char('|') + num + QLatin1Char('|') + den;
+    /*
+     * В display-режиме (блочная формула) числитель и знаменатель
+     * набираются полным размером, как в TeX text-стиле; inline-дробь
+     * остаётся уменьшенной (factor 0.9). Ключ кэша строится по
+     * part_font, поэтому два режима не смешиваются.
+     */
+    const bool display = format.property(math::prop::Display).toBool();
+    const QFont part_font = display ? base_font : math::minidoc::scaledFont(base_font, 0.9);
+
+    const QString cache_key = QStringLiteral("frac-size|") + part_font.key() + QLatin1Char('|') + (math::isMiddleAligned(format) ? QLatin1Char('1') : QLatin1Char('0')) + QLatin1Char('|') + num + QLatin1Char('|') + den;
 
     return math::cachedSize(cache_key, [&]() -> QSizeF {
-        const QFont part_font = math::minidoc::scaledFont(base_font, 0.9);
-
         const PartBox num_box = measureFractionPart(num, part_font, kFracBarGap);
         const PartBox den_box = measureFractionPart(den, part_font, kFracBarGap);
 
@@ -211,11 +218,12 @@ void FractionObject::drawObject(QPainter* painter, const QRectF& rect, QTextDocu
 
     QFont base_font = math::resolveBaseFont(format, document);
 
-    const QString cache_key = QStringLiteral("frac|") + base_font.key() + QLatin1Char('|') + num + QLatin1Char('|') + den;
+    const bool display = format.property(math::prop::Display).toBool();
+    const QFont part_font = display ? base_font : math::minidoc::scaledFont(base_font, 0.9);
+
+    const QString cache_key = QStringLiteral("frac|") + part_font.key() + QLatin1Char('|') + num + QLatin1Char('|') + den;
 
     math::drawCached(painter, rect, cache_key, [&](QPainter& p, const QRectF& r) {
-        const QFont part_font = math::minidoc::scaledFont(base_font, 0.9);
-
         std::unique_ptr<QTextDocument> num_document(math::minidoc::create(num, part_font));
         std::unique_ptr<QTextDocument> den_document(math::minidoc::create(den, part_font));
 
@@ -702,6 +710,551 @@ void MatrixObject::drawObject(QPainter* painter, const QRectF& rect, QTextDocume
             math::matrix::drawDelimiter(&p, layout.right_delim, base_font, r.right() - layout.right_width, center_y, layout.right_width, layout.delim_height);
         }
 
+        p.restore();
+    });
+}
+
+/*
+ * Крупный оператор display-формулы (\sum, \int, \lim...).
+ *
+ * Геометрия считается один раз в measureBigOp() и используется и в
+ * intrinsicSize(), и в drawObject(), чтобы измерение и отрисовка не
+ * разъезжались. Пределы — мини-документы в скриптовом размере.
+ */
+namespace {
+
+struct BigOpGeometry {
+    QString symbol;
+    QChar mode;
+    bool scaled = false;
+    qreal scale = 1.0;
+    qreal math_axis = 0.0;
+    qreal glyph_width = 0.0;
+    qreal glyph_top = 0.0;
+    qreal glyph_bottom = 0.0;
+    QRectF glyph_bbox;
+    qreal width = 0.0;
+    qreal max_up = 0.0;
+    qreal max_down = 0.0;
+    qreal low_w = 0.0;
+    qreal low_h = 0.0;
+    qreal low_top = 0.0;
+    qreal high_w = 0.0;
+    qreal high_h = 0.0;
+    qreal high_top = 0.0;
+    bool has_low = false;
+    bool has_high = false;
+    qreal script_gap = 1.0;
+};
+
+BigOpGeometry measureBigOp(const QFont& base_font, const QString& symbol, const QChar& mode,
+                           const QString& low_html, const QString& high_html)
+{
+    BigOpGeometry g;
+    g.symbol = symbol;
+    g.mode = mode;
+
+    const QFontMetricsF fm(base_font);
+    g.math_axis = fm.xHeight() * 0.5;
+
+    QPainterPath path;
+    path.addText(0.0, 0.0, base_font, symbol);
+    g.glyph_bbox = path.boundingRect();
+
+    /*
+     * 'a' — крупный знак (\sum, \prod, \bigcup), 's' — интеграл,
+     * 'b' — имя функции (\lim) обычным размером на базовой линии.
+     */
+    g.scaled = (mode == QLatin1Char('a') || mode == QLatin1Char('s'));
+    if (mode == QLatin1Char('a')) {
+        g.scale = 1.6;
+    } else if (mode == QLatin1Char('s')) {
+        g.scale = 1.45;
+    }
+
+    if (g.scaled) {
+        g.glyph_width = qMax(g.glyph_bbox.width() * g.scale, fm.horizontalAdvance(symbol) * 0.8);
+        const qreal glyph_height = g.glyph_bbox.height() * g.scale;
+        g.glyph_top = -g.math_axis - glyph_height / 2.0;
+        g.glyph_bottom = g.glyph_top + glyph_height;
+    } else {
+        g.glyph_width = fm.horizontalAdvance(symbol);
+        g.glyph_top = g.glyph_bbox.top();
+        g.glyph_bottom = g.glyph_bbox.bottom();
+    }
+
+    const QFont script_font = math::minidoc::scaledFont(base_font, math::kScriptScale);
+
+    if (!low_html.isEmpty()) {
+        const math::PartMetrics metrics = math::measurePart(low_html, script_font);
+        g.has_low = true;
+        g.low_w = metrics.size.width();
+        g.low_h = metrics.size.height();
+    }
+    if (!high_html.isEmpty()) {
+        const math::PartMetrics metrics = math::measurePart(high_html, script_font);
+        g.has_high = true;
+        g.high_w = metrics.size.width();
+        g.high_h = metrics.size.height();
+    }
+
+    const qreal gap = 2.0;
+    const qreal em = fm.height();
+
+    if (mode == QLatin1Char('s')) {
+        /* Пределы интеграла — справа: верхний над базовой линией, нижний под ней. */
+        if (g.has_high) {
+            g.high_top = -0.35 * em - g.high_h;
+        }
+        if (g.has_low) {
+            g.low_top = 0.12 * em;
+        }
+        g.max_up = -g.glyph_top;
+        g.max_down = g.glyph_bottom;
+        if (g.has_high) {
+            g.max_up = qMax(g.max_up, -g.high_top);
+        }
+        if (g.has_low) {
+            g.max_down = qMax(g.max_down, g.low_top + g.low_h);
+        }
+        const qreal script_w = qMax(g.high_w, g.low_w);
+        g.width = g.glyph_width + (script_w > 0.0 ? g.script_gap + script_w : 0.0);
+    } else {
+        /* Пределы \sum/\lim — сверху и снизу от знака, всё по центру. */
+        if (g.has_high) {
+            g.high_top = g.glyph_top - gap - g.high_h;
+        }
+        if (g.has_low) {
+            g.low_top = g.glyph_bottom + gap;
+        }
+        g.max_up = g.has_high ? qMax(-g.glyph_top, -g.high_top) : -g.glyph_top;
+        g.max_down = g.has_low ? qMax(g.glyph_bottom, g.low_top + g.low_h) : g.glyph_bottom;
+        g.width = qMax(g.glyph_width, qMax(g.high_w, g.low_w));
+    }
+
+    return g;
+}
+
+void drawBigOp(QPainter& p, const QRectF& r, const QFont& base_font, const BigOpGeometry& g,
+               const QString& low_html, const QString& high_html)
+{
+    const QFontMetricsF fm(base_font);
+    const qreal baseline = math::middleAlignedBaseline(r, base_font);
+    const qreal center_y = baseline - g.math_axis;
+
+    qreal glyph_left = r.left();
+    if (g.mode != QLatin1Char('s')) {
+        glyph_left = r.left() + (r.width() - g.glyph_width) / 2.0;
+    }
+
+    if (g.scaled) {
+        const qreal cx = glyph_left + g.glyph_width / 2.0;
+        QPainterPath local;
+        local.addText(QPointF(-g.glyph_bbox.center().x(), -g.glyph_bbox.center().y()), base_font, g.symbol);
+
+        p.save();
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.translate(cx, center_y);
+        p.scale(g.scale, g.scale);
+        p.fillPath(local, p.pen().color());
+        p.restore();
+    } else {
+        p.save();
+        p.setFont(base_font);
+        const qreal x = glyph_left + (g.glyph_width - fm.horizontalAdvance(g.symbol)) / 2.0;
+        p.drawText(QPointF(x, baseline), g.symbol);
+        p.restore();
+    }
+
+    const QFont script_font = math::minidoc::scaledFont(base_font, math::kScriptScale);
+
+    auto draw_part = [&](const QString& html, qreal top_offset, qreal part_width) {
+        if (html.isEmpty()) {
+            return;
+        }
+        std::unique_ptr<QTextDocument> document(math::minidoc::create(html, script_font));
+        document->setTextWidth(-1.0);
+
+        const qreal x = (g.mode == QLatin1Char('s'))
+            ? r.left() + g.glyph_width + g.script_gap
+            : r.left() + (r.width() - part_width) / 2.0;
+
+        p.save();
+        p.translate(x, baseline + top_offset);
+        math::minidoc::paint(&p, document.get());
+        p.restore();
+    };
+
+    draw_part(high_html, g.high_top, g.high_w);
+    draw_part(low_html, g.low_top, g.low_w);
+}
+
+struct DelimGeometry {
+    qreal math_axis = 0.0;
+    qreal content_w = 0.0;
+    qreal content_h = 0.0;
+    qreal content_ascent = 0.0;
+    qreal left_w = 0.0;
+    qreal right_w = 0.0;
+    qreal natural_h = 0.0;
+    qreal delim_h = 0.0;
+    qreal gap = 0.0;
+    qreal width = 0.0;
+    qreal max_up = 0.0;
+    qreal max_down = 0.0;
+};
+
+DelimGeometry measureDelimiter(const QFont& base_font, const QString& left, const QString& right,
+                               const QString& content)
+{
+    DelimGeometry g;
+
+    const QFontMetricsF fm(base_font);
+    g.math_axis = fm.xHeight() * 0.5;
+
+    const math::PartMetrics metrics = math::measurePart(content, base_font);
+    g.content_w = metrics.size.width();
+    g.content_h = metrics.size.height();
+    g.content_ascent = metrics.ascent;
+
+    auto glyph_height = [&](const QString& glyph) {
+        if (glyph.isEmpty()) {
+            return 0.0;
+        }
+        QPainterPath path;
+        path.addText(0.0, 0.0, base_font, glyph);
+        return path.boundingRect().height();
+    };
+
+    if (!left.isEmpty()) {
+        g.left_w = fm.horizontalAdvance(left);
+    }
+    if (!right.isEmpty()) {
+        g.right_w = fm.horizontalAdvance(right);
+    }
+    g.natural_h = qMax(glyph_height(left), glyph_height(right));
+    g.delim_h = qMax(g.natural_h, g.content_h + 4.0);
+    g.gap = 2.0;
+
+    g.width = g.left_w + (left.isEmpty() ? 0.0 : g.gap) + g.content_w +
+              (right.isEmpty() ? 0.0 : g.gap) + g.right_w;
+
+    const qreal delim_top = -g.math_axis - g.delim_h / 2.0;
+    const qreal delim_bottom = delim_top + g.delim_h;
+    const qreal content_top = -g.content_ascent;
+    const qreal content_bottom = g.content_h - g.content_ascent;
+
+    g.max_up = qMax(-content_top, g.natural_h > 0.0 ? -delim_top : 0.0);
+    g.max_down = qMax(content_bottom, g.natural_h > 0.0 ? delim_bottom : 0.0);
+
+    return g;
+}
+
+void drawDelimiterObject(QPainter& p, const QRectF& r, const QFont& base_font, const DelimGeometry& g,
+                         const QString& left, const QString& right, const QString& content)
+{
+    const qreal baseline = math::middleAlignedBaseline(r, base_font);
+    const qreal center_y = baseline - g.math_axis;
+
+    std::unique_ptr<QTextDocument> content_document(math::minidoc::create(content, base_font));
+    content_document->setTextWidth(-1.0);
+
+    qreal x = r.left();
+
+    if (!left.isEmpty()) {
+        p.save();
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setPen(QPen(p.pen().color(), 1.2));
+        math::matrix::drawDelimiter(&p, left, base_font, x, center_y, g.left_w, g.delim_h);
+        p.restore();
+        x += g.left_w + g.gap;
+    }
+
+    p.save();
+    p.translate(x, baseline - g.content_ascent);
+    math::minidoc::paint(&p, content_document.get());
+    p.restore();
+
+    x += g.content_w;
+
+    if (!right.isEmpty()) {
+        x += g.gap;
+        p.save();
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setPen(QPen(p.pen().color(), 1.2));
+        math::matrix::drawDelimiter(&p, right, base_font, x, center_y, g.right_w, g.delim_h);
+        p.restore();
+    }
+}
+
+} // namespace
+
+BigOperatorObject::BigOperatorObject() = default;
+
+BigOperatorObject* BigOperatorObject::instance()
+{
+    static BigOperatorObject object;
+    return &object;
+}
+
+QSizeF BigOperatorObject::intrinsicSize(QTextDocument* document, int, const QTextFormat& format)
+{
+    const QString symbol = format.property(math::prop::Content).toString();
+    if (symbol.isEmpty()) {
+        return QSizeF(0.0, 0.0);
+    }
+
+    const QString mode_string = format.property(math::prop::BigOpMode).toString();
+    const QChar mode = mode_string.isEmpty() ? QLatin1Char('a') : mode_string.at(0);
+    const QString low = format.property(math::prop::BigOpLow).toString();
+    const QString high = format.property(math::prop::BigOpHigh).toString();
+
+    const QFont base_font = math::resolveBaseFont(format, document);
+    const QString cache_key = QStringLiteral("bigop-size|") + base_font.key() + QLatin1Char('|') + symbol +
+        QLatin1Char('|') + mode + QLatin1Char('|') + low + QLatin1Char('|') + high;
+
+    return math::cachedSize(cache_key, [&]() -> QSizeF {
+        const BigOpGeometry g = measureBigOp(base_font, symbol, mode, low, high);
+        return QSizeF(g.width, math::middleAlignedHeight(g.max_up, g.max_down, base_font));
+    });
+}
+
+void BigOperatorObject::drawObject(QPainter* painter, const QRectF& rect, QTextDocument* document, int,
+                                   const QTextFormat& format)
+{
+    const QString symbol = format.property(math::prop::Content).toString();
+    if (symbol.isEmpty()) {
+        return;
+    }
+
+    const QString mode_string = format.property(math::prop::BigOpMode).toString();
+    const QChar mode = mode_string.isEmpty() ? QLatin1Char('a') : mode_string.at(0);
+    const QString low = format.property(math::prop::BigOpLow).toString();
+    const QString high = format.property(math::prop::BigOpHigh).toString();
+
+    const QFont base_font = math::resolveBaseFont(format, document);
+    const QString cache_key = QStringLiteral("bigop|") + base_font.key() + QLatin1Char('|') + symbol +
+        QLatin1Char('|') + mode + QLatin1Char('|') + low + QLatin1Char('|') + high;
+
+    math::drawCached(painter, rect, cache_key, [&](QPainter& p, const QRectF& r) {
+        const BigOpGeometry g = measureBigOp(base_font, symbol, mode, low, high);
+        drawBigOp(p, r, base_font, g, low, high);
+    });
+}
+
+DelimiterObject::DelimiterObject() = default;
+
+DelimiterObject* DelimiterObject::instance()
+{
+    static DelimiterObject object;
+    return &object;
+}
+
+QSizeF DelimiterObject::intrinsicSize(QTextDocument* document, int, const QTextFormat& format)
+{
+    const QString content = format.property(math::prop::Content).toString();
+    const QString left = format.property(math::prop::DelimLeft).toString();
+    const QString right = format.property(math::prop::DelimRight).toString();
+
+    const QFont base_font = math::resolveBaseFont(format, document);
+    const QString cache_key = QStringLiteral("delim-size|") + base_font.key() + QLatin1Char('|') + left +
+        QLatin1Char('|') + right + QLatin1Char('|') + content;
+
+    return math::cachedSize(cache_key, [&]() -> QSizeF {
+        const DelimGeometry g = measureDelimiter(base_font, left, right, content);
+        return QSizeF(g.width, math::middleAlignedHeight(g.max_up, g.max_down, base_font));
+    });
+}
+
+void DelimiterObject::drawObject(QPainter* painter, const QRectF& rect, QTextDocument* document, int,
+                                 const QTextFormat& format)
+{
+    const QString content = format.property(math::prop::Content).toString();
+    const QString left = format.property(math::prop::DelimLeft).toString();
+    const QString right = format.property(math::prop::DelimRight).toString();
+
+    const QFont base_font = math::resolveBaseFont(format, document);
+    const QString cache_key = QStringLiteral("delim|") + base_font.key() + QLatin1Char('|') + left +
+        QLatin1Char('|') + right + QLatin1Char('|') + content;
+
+    math::drawCached(painter, rect, cache_key, [&](QPainter& p, const QRectF& r) {
+        const DelimGeometry g = measureDelimiter(base_font, left, right, content);
+        drawDelimiterObject(p, r, base_font, g, left, right, content);
+    });
+}
+
+/*
+ * Степень/индекс (x^2, a_i).
+ *
+ * Вместо <sup>/<sub>, которые Qt уменьшает примерно до 0.58 и
+ * жёстко поднимает/опускает, содержимое набирается скриптовым
+ * размером 0.62 и ставится на управляемое смещение от базовой линии
+ * строки: показатель — вверх на ~0.32 высоты строки, индекс — вниз
+ * на ~0.12. Пара «индекс + степень» (режим 'b') рисуется столбиком,
+ * оба скрипта выровнены по центру. Геометрия считается один раз и
+ * общая для intrinsicSize() и drawObject().
+ */
+namespace {
+
+struct ScriptGeometry {
+    QChar mode;
+    qreal left_pad = 0.0;
+    qreal shift = 0.0;
+    qreal part_w = 0.0;
+    qreal part_h = 0.0;
+    qreal part_ascent = 0.0;
+    /* Для пары столбиком (режим 'b'): нижний и верхний скрипты. */
+    qreal low_w = 0.0;
+    qreal low_ascent = 0.0;
+    qreal low_h = 0.0;
+    qreal high_w = 0.0;
+    qreal high_ascent = 0.0;
+    qreal high_h = 0.0;
+    /* Смещения пары 'b' от базовой линии (для измерения и отрисовки). */
+    qreal high_shift = 0.0;
+    qreal low_shift = 0.0;
+    qreal max_up = 0.0;
+    qreal max_down = 0.0;
+    QFont part_font;
+};
+
+ScriptGeometry measureScript(const QFont& base_font, const QChar& mode, const QString& html,
+                             const QString& low_html, const QString& high_html)
+{
+    ScriptGeometry g;
+    g.mode = mode;
+    g.part_font = math::minidoc::scaledFont(base_font, math::kScriptScale);
+
+    const QFontMetricsF fm(base_font);
+    const qreal em = fm.height();
+
+    if (mode == QLatin1Char('b')) {
+        const math::PartMetrics low_metrics = math::measurePart(low_html, g.part_font);
+        const math::PartMetrics high_metrics = math::measurePart(high_html, g.part_font);
+
+        g.low_w = low_metrics.size.width();
+        g.low_h = low_metrics.size.height();
+        g.low_ascent = low_metrics.ascent;
+        g.high_w = high_metrics.size.width();
+        g.high_h = high_metrics.size.height();
+        g.high_ascent = high_metrics.ascent;
+
+        g.part_w = qMax(g.low_w, g.high_w);
+        g.left_pad = 0.5;
+
+        /*
+         * Верхний и нижний скрипты разнесены по вертикали сильнее,
+         * чем одиночные: иначе при наборе столбиком a и b слипаются.
+         */
+        g.high_shift = 0.5 * em;
+        g.low_shift = 0.3 * em;
+
+        g.max_up = g.high_shift + high_metrics.ascent;
+        g.max_down = (low_metrics.size.height() - low_metrics.ascent) + g.low_shift;
+        return g;
+    }
+
+    const math::PartMetrics metrics = math::measurePart(html, g.part_font);
+
+    const bool is_sup = (mode == QLatin1Char('u'));
+    g.left_pad = is_sup ? 1.0 : 0.5;
+    g.shift = (is_sup ? 0.32 : 0.12) * em;
+
+    g.part_w = metrics.size.width();
+    g.part_h = metrics.size.height();
+    g.part_ascent = metrics.ascent;
+
+    g.max_up = (is_sup ? g.shift : 0.0) + metrics.ascent;
+    g.max_down = (metrics.size.height() - metrics.ascent) + (is_sup ? 0.0 : g.shift);
+
+    return g;
+}
+
+} // namespace
+
+ScriptObject::ScriptObject() = default;
+
+ScriptObject* ScriptObject::instance()
+{
+    static ScriptObject object;
+    return &object;
+}
+
+QSizeF ScriptObject::intrinsicSize(QTextDocument* document, int, const QTextFormat& format)
+{
+    const QString content = format.property(math::prop::Content).toString();
+    const QString low_html = format.property(math::prop::BigOpLow).toString();
+    const QString high_html = format.property(math::prop::BigOpHigh).toString();
+    const QString mode_string = format.property(math::prop::ScriptMode).toString();
+    const QChar mode = mode_string.isEmpty() ? QLatin1Char('u') : mode_string.at(0);
+
+    if (mode != QLatin1Char('b') && content.isEmpty()) {
+        return QSizeF(0.0, 0.0);
+    }
+
+    const QFont base_font = math::resolveBaseFont(format, document);
+    const QString cache_key = QStringLiteral("script-size|") + base_font.key() + QLatin1Char('|') + mode +
+        QLatin1Char('|') + content + QLatin1Char('|') + low_html + QLatin1Char('|') + high_html;
+
+    return math::cachedSize(cache_key, [&]() -> QSizeF {
+        const ScriptGeometry g = measureScript(base_font, mode, content, low_html, high_html);
+        const qreal width = g.left_pad + g.part_w;
+        return QSizeF(width, math::middleAlignedHeight(g.max_up, g.max_down, base_font));
+    });
+}
+
+void ScriptObject::drawObject(QPainter* painter, const QRectF& rect, QTextDocument* document, int,
+                              const QTextFormat& format)
+{
+    const QString content = format.property(math::prop::Content).toString();
+    const QString low_html = format.property(math::prop::BigOpLow).toString();
+    const QString high_html = format.property(math::prop::BigOpHigh).toString();
+    const QString mode_string = format.property(math::prop::ScriptMode).toString();
+    const QChar mode = mode_string.isEmpty() ? QLatin1Char('u') : mode_string.at(0);
+
+    if (mode != QLatin1Char('b') && content.isEmpty()) {
+        return;
+    }
+
+    const QFont base_font = math::resolveBaseFont(format, document);
+    const QString cache_key = QStringLiteral("script|") + base_font.key() + QLatin1Char('|') + mode +
+        QLatin1Char('|') + content + QLatin1Char('|') + low_html + QLatin1Char('|') + high_html;
+
+    math::drawCached(painter, rect, cache_key, [&](QPainter& p, const QRectF& r) {
+        const ScriptGeometry g = measureScript(base_font, mode, content, low_html, high_html);
+        const qreal baseline = math::middleAlignedBaseline(r, base_font);
+
+        if (mode == QLatin1Char('b')) {
+            std::unique_ptr<QTextDocument> low_document(math::minidoc::create(low_html, g.part_font));
+            std::unique_ptr<QTextDocument> high_document(math::minidoc::create(high_html, g.part_font));
+            low_document->setTextWidth(-1.0);
+            high_document->setTextWidth(-1.0);
+
+            const qreal high_top = baseline - g.high_shift - g.high_ascent;
+            const qreal low_top = baseline + g.low_shift - g.low_ascent;
+            const qreal column_left = r.left() + g.left_pad;
+
+            p.save();
+            p.translate(column_left + (g.part_w - g.high_w) / 2.0, high_top);
+            math::minidoc::paint(&p, high_document.get());
+            p.restore();
+
+            p.save();
+            p.translate(column_left + (g.part_w - g.low_w) / 2.0, low_top);
+            math::minidoc::paint(&p, low_document.get());
+            p.restore();
+            return;
+        }
+
+        std::unique_ptr<QTextDocument> part_document(math::minidoc::create(content, g.part_font));
+        part_document->setTextWidth(-1.0);
+
+        const qreal part_baseline = (mode == QLatin1Char('u')) ? baseline - g.shift : baseline + g.shift;
+        const qreal part_top = part_baseline - g.part_ascent;
+
+        p.save();
+        p.translate(r.left() + g.left_pad, part_top);
+        math::minidoc::paint(&p, part_document.get());
         p.restore();
     });
 }

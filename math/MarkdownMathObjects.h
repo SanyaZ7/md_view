@@ -207,5 +207,93 @@ private:
     MatrixObject();
 };
 
+/*
+ * Inline-объект крупного оператора display-формулы (\sum, \int,
+ * \lim...): рисует увеличенный глиф и пределы — сверху и снизу
+ * (\sum, \lim) либо справа верхним/нижним индексом (\int).
+ */
+class BigOperatorObject : public QObject, public QTextObjectInterface
+{
+    Q_OBJECT
+    Q_INTERFACES(QTextObjectInterface)
+
+public:
+    static BigOperatorObject* instance();
+
+    QSizeF intrinsicSize(
+        QTextDocument* document,
+        int posInDocument,
+        const QTextFormat& format) override;
+
+    void drawObject(
+        QPainter* painter,
+        const QRectF& rect,
+        QTextDocument* document,
+        int posInDocument,
+        const QTextFormat& format) override;
+
+private:
+    BigOperatorObject();
+};
+
+/*
+ * Inline-объект растяжимых скобок \left...\right: рисует содержимое
+ * мини-документом, а скобки растягивает по его высоте.
+ */
+class DelimiterObject : public QObject, public QTextObjectInterface
+{
+    Q_OBJECT
+    Q_INTERFACES(QTextObjectInterface)
+
+public:
+    static DelimiterObject* instance();
+
+    QSizeF intrinsicSize(
+        QTextDocument* document,
+        int posInDocument,
+        const QTextFormat& format) override;
+
+    void drawObject(
+        QPainter* painter,
+        const QRectF& rect,
+        QTextDocument* document,
+        int posInDocument,
+        const QTextFormat& format) override;
+
+private:
+    DelimiterObject();
+};
+
+/*
+ * Inline-объект степени/индекса (x^2, a_i): рисует содержимое
+ * скриптовым размером 0.62 с плотной посадкой относительно базовой
+ * линии — вместо <sup>/<sub>, которые Qt уменьшает до ~0.58 и
+ * далеко отрывает от основания. Пара индекс+степень (a_i^2) рисуется
+ * столбиком.
+ */
+class ScriptObject : public QObject, public QTextObjectInterface
+{
+    Q_OBJECT
+    Q_INTERFACES(QTextObjectInterface)
+
+public:
+    static ScriptObject* instance();
+
+    QSizeF intrinsicSize(
+        QTextDocument* document,
+        int posInDocument,
+        const QTextFormat& format) override;
+
+    void drawObject(
+        QPainter* painter,
+        const QRectF& rect,
+        QTextDocument* document,
+        int posInDocument,
+        const QTextFormat& format) override;
+
+private:
+    ScriptObject();
+};
+
 #endif // MARKDOWN_MATH_OBJECTS_H
 

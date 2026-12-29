@@ -20,6 +20,15 @@ std::string axis_operator_marker(const std::string& operation);
 
 bool is_operator_name(const std::string& name);
 bool is_formatting_name(const std::string& name);
+
+/*
+ * Крупные операторы (\sum, \int, \bigcup...), интегралы и операторы,
+ * у которых в display-режиме пределы ставятся сверху и снизу
+ * (\lim, \max, \sup...).
+ */
+bool is_big_operator_name(const std::string& name);
+bool is_integral_operator_name(const std::string& name);
+bool is_limits_operator_name(const std::string& name);
 bool is_space_command(const std::string& name);
 
 const char* combining_above(const std::string& name);

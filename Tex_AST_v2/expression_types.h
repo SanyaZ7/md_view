@@ -43,6 +43,11 @@ struct Token {
     TokenKind kind;
     std::string text;
     size_t position;
+    /*
+     * true, если перед токеном-разделителем стояли \left или \right:
+     * такая скобка должна растянуться по высоте содержимого.
+     */
+    bool stretchy = false;
 };
 
 inline const char* token_name(TokenKind kind) {
@@ -149,15 +154,22 @@ struct Group final : AstNode {
     AstNodePtr content;
     std::string open;
     std::string close;
+    /*
+     * true для скобок, заданных через \left...\right: в display-режиме
+     * внешний слой растягивает их по высоте содержимого.
+     */
+    bool stretchy = false;
 
     Group(
         AstNodePtr content,
         std::string open,
-        std::string close
+        std::string close,
+        bool stretchy = false
     )
         : content(std::move(content)),
           open(std::move(open)),
-          close(std::move(close)) {
+          close(std::move(close)),
+          stretchy(stretchy) {
     }
 
     void print(std::ostream& out) const override {

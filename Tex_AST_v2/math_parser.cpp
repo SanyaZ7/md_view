@@ -139,9 +139,21 @@ AstNodePtr Parser::parse_atom() {
     if (check(TokenKind::Identifier)) return parse_identifier();
     if (check(TokenKind::Greek)) return parse_greek();
     if (check(TokenKind::Command)) return parse_command();
-    if (accept(TokenKind::LParen)) return parse_parentheses();
-    if (accept(TokenKind::LBracket)) return parse_brackets();
-    if (accept(TokenKind::Pipe)) return parse_module();
+    if (check(TokenKind::LParen)) {
+        const bool stretchy = peek().stretchy;
+        accept(TokenKind::LParen);
+        return parse_parentheses(stretchy);
+    }
+    if (check(TokenKind::LBracket)) {
+        const bool stretchy = peek().stretchy;
+        accept(TokenKind::LBracket);
+        return parse_brackets(stretchy);
+    }
+    if (check(TokenKind::Pipe)) {
+        const bool stretchy = peek().stretchy;
+        accept(TokenKind::Pipe);
+        return parse_module(stretchy);
+    }
     if (accept(TokenKind::LBrace)) return parse_braces();
     error("ожидалось число, имя, греческий символ, команда LaTeX или скобочная группа");
     return nullptr;
@@ -205,25 +217,25 @@ bool Parser::expects_arg_in_brace(const std::string& name) const {
     return false;
 }
 
-AstNodePtr Parser::parse_parentheses() {
+AstNodePtr Parser::parse_parentheses(bool stretchy) {
     if (check(TokenKind::RParen)) return std::make_unique<Number>("1");
     AstNodePtr res = parse_argument_list();
     if (!res || !expect(TokenKind::RParen, "ожидалась закрывающая скобка")) return nullptr;
-    return std::make_unique<Group>(std::move(res), "(", ")");
+    return std::make_unique<Group>(std::move(res), "(", ")", stretchy);
 }
 
-AstNodePtr Parser::parse_brackets() {
+AstNodePtr Parser::parse_brackets(bool stretchy) {
     AstNodePtr res = parse_relation();
     if (!res || !expect(TokenKind::RBracket, "ожидалась закрывающая скобка")) return nullptr;
-    return std::make_unique<Group>(std::move(res), "[", "]");
+    return std::make_unique<Group>(std::move(res), "[", "]", stretchy);
 }
 
-AstNodePtr Parser::parse_module() {
+AstNodePtr Parser::parse_module(bool stretchy) {
     bool prev = in_pipe_; in_pipe_ = true;
     AstNodePtr res = parse_relation();
     if (!res || !expect(TokenKind::Pipe, "ожидалась закрывающая черта")) { in_pipe_ = prev; return nullptr; }
     in_pipe_ = prev;
-    return std::make_unique<Group>(std::move(res), "|", "|");
+    return std::make_unique<Group>(std::move(res), "|", "|", stretchy);
 }
 
 AstNodePtr Parser::parse_braces() {

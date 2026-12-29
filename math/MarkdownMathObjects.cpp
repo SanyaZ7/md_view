@@ -24,31 +24,40 @@ QList<Range> scanRanges(const QString& plain)
     int current_begin = -1;
     int current_sep = -1;
     Kind current_kind = Kind::Frac;
+    bool current_display = false;
     int frac_depth = 0;
 
     for (int i = 0; i < plain.size(); ++i) {
         const QChar symbol = plain.at(i);
 
-        const bool is_open = symbol == FracBegin || symbol == SqrtBegin || symbol == HatBegin || symbol == OpBegin ||
-            symbol == OverlineBegin || symbol == MatrixBegin;
+        const bool is_open = symbol == FracBegin || symbol == DisplayFracBegin || symbol == SqrtBegin ||
+            symbol == HatBegin || symbol == OpBegin || symbol == OverlineBegin || symbol == MatrixBegin ||
+            symbol == BigOpBegin || symbol == DelimiterBegin || symbol == ScriptBegin ||
+            symbol == ScriptPairBegin;
 
-        const bool is_close = symbol == FracEnd || symbol == SqrtEnd || symbol == HatEnd || symbol == OpEnd ||
-            symbol == OverlineEnd || symbol == MatrixEnd;
+        const bool is_close = symbol == FracEnd || symbol == DisplayFracEnd || symbol == SqrtEnd ||
+            symbol == HatEnd || symbol == OpEnd || symbol == OverlineEnd || symbol == MatrixEnd ||
+            symbol == BigOpEnd || symbol == DelimiterEnd || symbol == ScriptEnd ||
+            symbol == ScriptPairEnd;
 
         if (is_open) {
             if (depth == 0) {
                 current_begin = i;
                 current_sep = -1;
-                current_kind = symbol == FracBegin    ? Kind::Frac
+                current_display = symbol == DisplayFracBegin;
+                current_kind = (symbol == FracBegin || symbol == DisplayFracBegin) ? Kind::Frac
                                : symbol == SqrtBegin   ? Kind::Sqrt
                                : symbol == HatBegin    ? Kind::Hat
                                : symbol == OverlineBegin ? Kind::Overline
                                : symbol == MatrixBegin ? Kind::Matrix
-                                                       : Kind::Operator;
+                               : symbol == BigOpBegin  ? Kind::BigOp
+                               : symbol == DelimiterBegin ? Kind::Delimiter
+                               : (symbol == ScriptBegin || symbol == ScriptPairBegin) ? Kind::Script
+                                                          : Kind::Operator;
                 frac_depth = 0;
             }
 
-            if (symbol == FracBegin) {
+            if (symbol == FracBegin || symbol == DisplayFracBegin) {
                 ++frac_depth;
             }
 
@@ -59,7 +68,7 @@ QList<Range> scanRanges(const QString& plain)
         if (is_close) {
             --depth;
 
-            if (symbol == FracEnd) {
+            if (symbol == FracEnd || symbol == DisplayFracEnd) {
                 --frac_depth;
             }
 
@@ -69,16 +78,22 @@ QList<Range> scanRanges(const QString& plain)
                 range.begin = current_begin;
                 range.sep = current_sep;
                 range.end = i;
+                range.display = current_display;
                 roots.append(range);
 
                 current_begin = -1;
                 current_sep = -1;
+                current_display = false;
             }
 
             continue;
         }
 
-        if (symbol == FracSep && depth == 1 && frac_depth == 1 && current_sep < 0) {
+        if ((symbol == FracSep || symbol == DisplayFracSep) && depth == 1 && frac_depth == 1 && current_sep < 0) {
+            current_sep = i;
+        }
+
+        if (symbol == ScriptPairSep && depth == 1 && current_kind == Kind::Script && current_sep < 0) {
             current_sep = i;
         }
     }
@@ -129,6 +144,9 @@ namespace MarkdownMathObjects
         document->documentLayout()->registerHandler(math::objectTypeId(math::Kind::Operator), OperatorObject::instance());
         document->documentLayout()->registerHandler(math::objectTypeId(math::Kind::Overline), OverlineObject::instance());
         document->documentLayout()->registerHandler(math::objectTypeId(math::Kind::Matrix), MatrixObject::instance());
+        document->documentLayout()->registerHandler(math::objectTypeId(math::Kind::BigOp), BigOperatorObject::instance());
+        document->documentLayout()->registerHandler(math::objectTypeId(math::Kind::Delimiter), DelimiterObject::instance());
+        document->documentLayout()->registerHandler(math::objectTypeId(math::Kind::Script), ScriptObject::instance());
     }
 
     void installObjects(QTextDocument* document)
@@ -182,6 +200,7 @@ namespace MarkdownMathObjects
                 object_format.setObjectType(math::objectTypeId(math::Kind::Frac));
                 object_format.setProperty(math::prop::FracNum, num);
                 object_format.setProperty(math::prop::FracDen, den);
+                object_format.setProperty(math::prop::Display, range.display);
                 break;
             }
             case math::Kind::Sqrt: {
@@ -219,6 +238,92 @@ namespace MarkdownMathObjects
                 object_format.setVerticalAlignment(QTextCharFormat::AlignMiddle);
                 object_format.setObjectType(math::objectTypeId(math::Kind::Matrix));
                 object_format.setProperty(math::prop::Content, matrix_content);
+                break;
+            }
+            case math::Kind::BigOp: {
+                /*
+                 * Содержимое: <символ> U+E071 <режим> U+E072 <низ>
+                 * U+E073 <верх> U+E074. Позиции подмаркеров ищем в
+                 * plain-тексте: они уникальны внутри диапазона.
+                 */
+                const int mode_pos = plain.indexOf(math::BigOpMode, range.begin + 1);
+                const int low_pos = plain.indexOf(math::BigOpLow, mode_pos + 1);
+                const int high_pos = plain.indexOf(math::BigOpHigh, low_pos + 1);
+
+                if (mode_pos < 0 || low_pos < 0 || high_pos < 0) {
+                    continue;
+                }
+
+                const QString symbol = plain.mid(range.begin + 1, mode_pos - range.begin - 1);
+                const QString mode = mode_pos + 1 < plain.size() ? plain.mid(mode_pos + 1, 1) : QStringLiteral("a");
+                const QString low = math::extractHtmlFragment(document, low_pos + 1, high_pos - 1);
+                const QString high = math::extractHtmlFragment(document, high_pos + 1, range.end - 1);
+
+                object_format.setVerticalAlignment(QTextCharFormat::AlignMiddle);
+                object_format.setObjectType(math::objectTypeId(math::Kind::BigOp));
+                object_format.setProperty(math::prop::Content, symbol);
+                object_format.setProperty(math::prop::BigOpMode, mode);
+                object_format.setProperty(math::prop::BigOpLow, low);
+                object_format.setProperty(math::prop::BigOpHigh, high);
+                break;
+            }
+            case math::Kind::Delimiter: {
+                /*
+                 * Содержимое: U+E076 <левая> U+E077 <правая>
+                 * U+E078 <HTML содержимого> U+E079.
+                 */
+                const int left_pos = plain.indexOf(math::DelimiterLeft, range.begin + 1);
+                const int right_pos = plain.indexOf(math::DelimiterRight, left_pos + 1);
+                const int content_pos = plain.indexOf(math::DelimiterContent, right_pos + 1);
+
+                if (left_pos < 0 || right_pos < 0 || content_pos < 0) {
+                    continue;
+                }
+
+                const QString left = plain.mid(left_pos + 1, right_pos - left_pos - 1);
+                const QString right = plain.mid(right_pos + 1, content_pos - right_pos - 1);
+                const QString content = math::extractHtmlFragment(document, content_pos + 1, range.end - 1);
+
+                object_format.setVerticalAlignment(QTextCharFormat::AlignMiddle);
+                object_format.setObjectType(math::objectTypeId(math::Kind::Delimiter));
+                object_format.setProperty(math::prop::Content, content);
+                object_format.setProperty(math::prop::DelimLeft, left);
+                object_format.setProperty(math::prop::DelimRight, right);
+                break;
+            }
+            case math::Kind::Script: {
+                /*
+                 * Одиночный скрипт: U+E090 <режим> U+E091 <HTML> U+E092.
+                 * Пара столбиком: U+E093 <низ> U+E094 <верх> U+E095.
+                 * В последнем случае режим — 'b', а содержимое
+                 * раскладывается по полям BigOpLow/BigOpHigh.
+                 */
+                if (range.sep >= 0) {
+                    const QString low = math::extractHtmlFragment(document, range.begin + 1, range.sep - 1);
+                    const QString high = math::extractHtmlFragment(document, range.sep + 1, range.end - 1);
+
+                    object_format.setVerticalAlignment(QTextCharFormat::AlignMiddle);
+                    object_format.setObjectType(math::objectTypeId(math::Kind::Script));
+                    object_format.setProperty(math::prop::ScriptMode, QStringLiteral("b"));
+                    object_format.setProperty(math::prop::BigOpLow, low);
+                    object_format.setProperty(math::prop::BigOpHigh, high);
+                    break;
+                }
+
+                const int mode_pos = range.begin + 1;
+                const int content_pos = plain.indexOf(math::ScriptMode, mode_pos + 1);
+
+                if (content_pos < 0) {
+                    continue;
+                }
+
+                const QString mode = plain.mid(mode_pos, content_pos - mode_pos);
+                const QString content = math::extractHtmlFragment(document, content_pos + 1, range.end - 1);
+
+                object_format.setVerticalAlignment(QTextCharFormat::AlignMiddle);
+                object_format.setObjectType(math::objectTypeId(math::Kind::Script));
+                object_format.setProperty(math::prop::Content, content);
+                object_format.setProperty(math::prop::ScriptMode, mode);
                 break;
             }
             case math::Kind::Operator: {

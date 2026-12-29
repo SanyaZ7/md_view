@@ -27,6 +27,10 @@ private:
     std::vector<Token> tokens;
     std::vector<std::string> errors;
     MathMode math_mode = MathMode::None;
+    /*
+     * Флаг для следующего токена-разделителя после \left или \right.
+     */
+    bool pending_stretchy = false;
     const std::unordered_set<std::string> greek = {
     "alpha", "beta", "gamma", "delta", "pi", "theta", "lambda", "sigma", "omega",
     "Gamma", "Delta", "Theta", "Lambda", "Sigma", "Omega",
