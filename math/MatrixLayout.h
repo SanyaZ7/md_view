@@ -11,16 +11,22 @@
 
 class QTextDocument;
 
+#include "MathSupport.h"
+
 namespace math::matrix {
 
 /*
  * Геометрия сетки матриц: отступы между ячейками и зазор, на который
- * разделители (скобки) выступают за сетку.
+ * разделители (скобки) выступают за сетку. В диалоге «Отображение
+ * формул…» эти величины больше не настраиваются; значения — прежние
+ * исторические константы (визуально приемлемые).
+ * Имена и место объявления сохранены, чтобы не менять вызовы в
+ * MatrixLayout.cpp и MatrixObject::drawObject().
  */
-inline constexpr qreal kHPad = 8.0;
-inline constexpr qreal kVPad = 3.0;
-inline constexpr qreal kDelimPad = 5.0;
-inline constexpr qreal kDelimGap = 4.0;
+inline constexpr qreal kHPad() { return 8.0; }
+inline constexpr qreal kVPad() { return 3.0; }
+inline constexpr qreal kDelimPad() { return 1.0; }
+inline constexpr qreal kDelimGap() { return 4.0; }
 
 /*
  * Одна ячейка матрицы: мини-документ с её содержимым и размер.

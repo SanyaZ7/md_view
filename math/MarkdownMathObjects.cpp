@@ -187,15 +187,12 @@ namespace MarkdownMathObjects
                 const QString den = math::extractHtmlFragment(document, range.sep + 1, range.end - 1);
 
                 /*
-                 * Вложенная дробь целиком помещается над базовой
-                 * линией (descent == 0), поэтому AlignMiddle ей не
-                 * нужен: он добавил бы лишний descent. Простым
-                 * дробям он нужен, чтобы свисающий знаменатель
-                 * входил в строку и перерисовывался при прокрутке.
+                 * AlignMiddle нужен всем дробям: черта всегда лежит на
+                 * math axis, а знаменатель (в том числе вложенный)
+                 * свисает под базовую линию, поэтому его выступ должен
+                 * входить в строку и перерисовываться при прокрутке.
                  */
-                if (!math::containsNestedMath(num) && !math::containsNestedMath(den)) {
-                    object_format.setVerticalAlignment(QTextCharFormat::AlignMiddle);
-                }
+                object_format.setVerticalAlignment(QTextCharFormat::AlignMiddle);
 
                 object_format.setObjectType(math::objectTypeId(math::Kind::Frac));
                 object_format.setProperty(math::prop::FracNum, num);
@@ -204,7 +201,29 @@ namespace MarkdownMathObjects
                 break;
             }
             case math::Kind::Sqrt: {
-                const QString radicand = math::extractHtmlFragment(document, range.begin + 1, range.end - 1);
+                /*
+                 * \sqrt[n]{...}: индекс корня передаётся маркерами
+                 * U+E096 <степень> U+E097 сразу после SqrtBegin.
+                 * Без индекса корень начинается сразу после SqrtBegin.
+                 */
+                int radicand_begin = range.begin + 1;
+                const int index_end_pos = plain.indexOf(math::SqrtIndexBegin, radicand_begin);
+
+                if (index_end_pos == radicand_begin) {
+                    const int index_close = plain.indexOf(math::SqrtIndexEnd, radicand_begin + 1);
+
+                    if (index_close < 0 || index_close >= range.end) {
+                        continue;
+                    }
+
+                    const QString index =
+                        math::extractHtmlFragment(document, radicand_begin + 1, index_close - 1);
+
+                    object_format.setProperty(math::prop::SqrtIndex, index);
+                    radicand_begin = index_close + 1;
+                }
+
+                const QString radicand = math::extractHtmlFragment(document, radicand_begin, range.end - 1);
 
                 object_format.setVerticalAlignment(QTextCharFormat::AlignMiddle);
                 object_format.setObjectType(math::objectTypeId(math::Kind::Sqrt));
@@ -330,11 +349,12 @@ namespace MarkdownMathObjects
                 const QString symbol = plain.mid(range.begin + 1, range.end - range.begin - 1);
 
                 /*
-                 * Операторы не выше строки, поэтому им нужен обычный
-                 * AlignBaseline: rect.bottom() тогда точно равен
-                 * baseline, и math axis считается от него.
+                 * AlignMiddle, как у остальных объектов: базовая линия
+                 * восстанавливается из rect через middleAlignedBaseline(),
+                 * поэтому смещение оператора по вертикали (в том числе
+                 * вниз, под базовую линию) целиком входит в rect.
                  */
-                object_format.setVerticalAlignment(QTextCharFormat::AlignBaseline);
+                object_format.setVerticalAlignment(QTextCharFormat::AlignMiddle);
                 object_format.setObjectType(math::objectTypeId(math::Kind::Operator));
                 object_format.setProperty(math::prop::Content, symbol);
                 break;

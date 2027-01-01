@@ -132,6 +132,13 @@ public:
 
     void applySettings(const Settings &settings);
 
+    /*
+     * Принудительная перерисовка предпросмотра: пересобирает HTML и
+     * заново устанавливает документ, даже если вкладка открыта в
+     * исходном режиме. Нужна при смене параметров рендера формул.
+     */
+    void reparseMarkdown();
+
     bool renderMode() const
     {
         return m_renderMd;

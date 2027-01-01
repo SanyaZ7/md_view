@@ -192,10 +192,24 @@ AstNodePtr Parser::parse_command() {
     }
 
     if (expects_arg_in_brace(name)) {
+        /*
+         * Опциональный аргумент в квадратных скобках:
+         * \sqrt[n]{...} — степень корня. Съедается только если он
+         * стоит непосредственно перед обязательным аргументом.
+         */
+        AstNodePtr optional_arg;
+        if (name == "sqrt" && check(TokenKind::LBracket)) {
+            ++current;
+            optional_arg = parse_relation();
+            if (!optional_arg || !expect(TokenKind::RBracket, "ожидалась закрывающая скобка степени корня")) {
+                return nullptr;
+            }
+        }
+
         if (!expect(TokenKind::LBrace, "ожидался аргумент")) return nullptr;
         AstNodePtr arg = parse_relation();
         if (!arg || !expect(TokenKind::RBrace, "ожидалась закрывающая скобка")) return nullptr;
-        return std::make_unique<CommandWithArgument>(name, std::move(arg));
+        return std::make_unique<CommandWithArgument>(name, std::move(arg), std::move(optional_arg));
     }
 
     if (check(TokenKind::LBrace)) {

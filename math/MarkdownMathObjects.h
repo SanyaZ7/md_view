@@ -50,8 +50,7 @@ public:
 private:
     FractionObject();
 
-    static const int kFracHPad = 4;
-    static const int kFracBarGap = 2;
+    static const int kFracHPad = 2;
 };
 
 class SqrtObject : public QObject, public QTextObjectInterface
@@ -78,7 +77,6 @@ private:
     SqrtObject();
 
     static const int kRadicalWidth = 11;
-    static const int kVinculumGap = 3;
     static const int kRightPad = 2;
 };
 
@@ -105,9 +103,6 @@ public:
 private:
     HatObject();
 
-    static const int kHatWidth = 9;
-    static const int kHatHeight = 5;
-    static const int kHatGap = 1;
     static const int kRightPad = 2;
 };
 
@@ -138,7 +133,6 @@ public:
 private:
     OverlineObject();
 
-    static const int kOverlineGap = 2;
     static const int kRightPad = 2;
 };
 
@@ -266,10 +260,10 @@ private:
 
 /*
  * Inline-объект степени/индекса (x^2, a_i): рисует содержимое
- * скриптовым размером 0.62 с плотной посадкой относительно базовой
- * линии — вместо <sup>/<sub>, которые Qt уменьшает до ~0.58 и
- * далеко отрывает от основания. Пара индекс+степень (a_i^2) рисуется
- * столбиком.
+ * скриптовым шрифтом (масштаб из math::RenderParams) с управляемой
+ * посадкой относительно базовой линии — вместо <sup>/<sub>, которые
+ * Qt уменьшает до ~0.58 и далеко отрывает от основания. Пара
+ * индекс+степень (a_i^2) рисуется столбиком.
  */
 class ScriptObject : public QObject, public QTextObjectInterface
 {

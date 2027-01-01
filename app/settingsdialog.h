@@ -24,6 +24,9 @@ private:
     void updateCodeBlockLinesVisibility();
 
     Ui::SettingsDialog *ui;
+    /* Параметры формул настраиваются вложенным диалогом; храним
+     * исходные значения, чтобы не потерять их при «ОК». */
+    math::RenderParams m_mathRender;
 };
 
 #endif // SETTINGSDIALOG_H

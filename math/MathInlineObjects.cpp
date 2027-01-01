@@ -44,48 +44,76 @@ struct FracGeom {
     qreal descent = 0.0;
 };
 
+/* Масштаб частей inline-дроби (числитель/знаменатель) — не настраивается. */
+inline constexpr qreal kFracPartScale = 0.90;
+
 /*
- * Вертикальные границы части дроби. ascent берётся из раскладки
- * мини-документа, а descent считается по фактическому содержимому
- * (а не по высоте строки): высокие inline-объекты (\sqrt, \hat,
- * \overline) при AlignMiddle получают симметричный пустой descent,
- * который иначе раздвигает числитель и знаменатель.
+ * Вертикальные границы части дроби. ascent строки нужен для
+ * отрисовки мини-документа от его верха, а зазоры до черты дроби
+ * считаются по фактическим («чернильным») границам содержимого:
+ * у обычного текста ascent/descent шрифта содержат много пустого
+ * места, из-за которого дроби выглядят разреженными.
  */
 struct PartBox {
     qreal width = 0.0;
     qreal ascent = 0.0;
+    qreal ink_ascent = 0.0;
+    qreal ink_descent = 0.0;
+};
+
+/* Фактические границы содержимого части относительно базовой линии. */
+struct InkExtents {
+    qreal ascent = 0.0;
     qreal descent = 0.0;
 };
 
+/* Константы геометрии inline-объектов (совпадают с SqrtObject/HatObject/OverlineObject). */
+inline constexpr qreal kVinculumGap = 3.0;
+inline constexpr qreal kHatWidthEm = 0.375;
+inline constexpr qreal kHatHeightEm = 0.21;
+inline constexpr qreal kOverlineGap = 2.0;
+/* Зазор от низа индекса \sqrt[n]{...} до кромки radical, em (sqrtIndexGap). */
+qreal sqrtIndexGapPx(const QFont& base_font)
+{
+    return math::renderParams().sqrtIndexGap * QFontMetricsF(base_font).height();
+}
+
 qreal visualDescent(const QString& html, const QFont& font, qreal gap);
+InkExtents measureInkExtents(const QString& html, const QFont& font, const math::PartMetrics& metrics, qreal gap);
 PartBox measureFractionPart(const QString& html, const QFont& font, qreal gap);
 
-FracGeom fractionGeometry(const QString& num, const QString& den, const PartBox& num_box, const PartBox& den_box, const QFont& base_font, qreal gap)
+/* Зазор от черты дроби до числителя и знаменателя в пикселях (fracBarGap в em базового шрифта). */
+qreal fractionBarGapPx(const QFont& base_font)
+{
+    return math::renderParams().fracBarGap * QFontMetricsF(base_font).height();
+}
+
+/* Скриптовый шрифт верхней (степень) или нижней (индекс) части. */
+QFont scriptFont(const QFont& base_font, bool is_sup)
+{
+    const math::RenderParams& params = math::renderParams();
+    const qreal scale = params.scriptScale * (is_sup ? params.superScale : params.subScale);
+    return math::minidoc::scaledFont(base_font, scale);
+}
+
+FracGeom fractionGeometry(const PartBox& num_box, const PartBox& den_box, const QFont& base_font, qreal gap)
 {
     FracGeom geom;
 
-    if (math::containsNestedMath(num) || math::containsNestedMath(den)) {
-        /*
-         * Вложенная часть высокая, поэтому знаменатель ставится низом
-         * на базовую линию (descent == 0). Зазоры считаются от
-         * визуальных границ частей, а не от полной высоты мини-документа.
-         */
-        geom.bar_offset = den_box.ascent + den_box.descent + gap;
-        geom.height = geom.bar_offset + num_box.ascent + num_box.descent + gap;
-        geom.descent = 0.0;
-    } else {
-        /*
-         * Черта дроби должна лежать на той же math axis, что и
-         * центры операторов (=, +, −) в OperatorObject:
-         * половина x-height над базовой линией.
-         */
-        const QFontMetricsF base_fm(base_font);
-        const qreal math_axis = base_fm.xHeight() * 0.5;
+    /*
+     * Черта дроби должна лежать на той же math axis, что и центры
+     * операторов (=, +, −) в OperatorObject: половина x-height над
+     * базовой линией. Это правило действует и для вложенных дробей —
+     * иначе \frac{\frac{a}{b}}{\frac{c}{d}} и \frac{ad}{bc} в одной
+     * формуле оказываются на разных уровнях.
+     */
+    const QFontMetricsF base_fm(base_font);
+    const qreal math_axis = base_fm.xHeight() * 0.5;
 
-        geom.bar_offset = math_axis;
-        geom.height = math_axis + gap + num_box.ascent + num_box.descent;
-        geom.descent = gap + den_box.ascent + den_box.descent - math_axis;
-    }
+    geom.bar_offset = math_axis;
+    /* +1 px запаса, чтобы сглаживание краёв глифов не обрезалось по rect объекта. */
+    geom.height = math_axis + gap + num_box.ink_ascent + num_box.ink_descent + 1.0;
+    geom.descent = gap + den_box.ink_ascent + den_box.ink_descent - math_axis + 1.0;
 
     return geom;
 }
@@ -93,13 +121,175 @@ FracGeom fractionGeometry(const QString& num, const QString& den, const PartBox&
 PartBox measureFractionPart(const QString& html, const QFont& font, qreal gap)
 {
     const math::PartMetrics metrics = math::measurePart(html, font);
+    const InkExtents ink = measureInkExtents(html, font, metrics, gap);
 
     PartBox box;
     box.width = metrics.size.width();
     box.ascent = metrics.ascent;
-    box.descent = visualDescent(html, font, gap);
+    box.ink_ascent = ink.ascent;
+    box.ink_descent = ink.descent;
 
     return box;
+}
+
+/*
+ * Фактические (видимые) границы содержимого части дроби относительно
+ * базовой линии. Для обычного текста берётся tightBoundingRect шрифта
+ * фрагмента (контур глифов без пустого места строки), для inline-объектов
+ * — их геометрия. Если встречается объект, чью геометрию здесь не
+ * повторить (матрица, крупный оператор, скобки), возвращаются прежние
+ * оценки по строке шрифта, чтобы ничего не обрезать.
+ */
+InkExtents measureInkExtents(const QString& html, const QFont& font, const math::PartMetrics& metrics, qreal gap)
+{
+    std::unique_ptr<QTextDocument> document(math::minidoc::create(html, font));
+    document->setTextWidth(-1.0);
+
+    const int sqrt_type = math::objectTypeId(math::Kind::Sqrt);
+    const int hat_type = math::objectTypeId(math::Kind::Hat);
+    const int overline_type = math::objectTypeId(math::Kind::Overline);
+    const int frac_type = math::objectTypeId(math::Kind::Frac);
+    const int script_type = math::objectTypeId(math::Kind::Script);
+
+    const math::RenderParams& params = math::renderParams();
+
+    qreal ink_ascent = 0.0;
+    qreal ink_descent = 0.0;
+
+    auto fallback = [&]() -> InkExtents {
+        InkExtents extents;
+        extents.ascent = metrics.ascent;
+        extents.descent = visualDescent(html, font, gap);
+        return extents;
+    };
+
+    for (QTextBlock block = document->begin(); block.isValid(); block = block.next()) {
+        for (QTextBlock::iterator it = block.begin(); !it.atEnd(); ++it) {
+            const QTextFragment fragment = it.fragment();
+
+            if (!fragment.isValid()) {
+                continue;
+            }
+
+            const QTextCharFormat format = fragment.charFormat();
+            const int type = format.objectType();
+
+            if (type == QTextFormat::NoObject) {
+                const QString text = fragment.text();
+
+                if (text.trimmed().isEmpty()) {
+                    continue;
+                }
+
+                QFont fragment_font = font;
+
+                if (format.fontItalic()) {
+                    fragment_font.setItalic(true);
+                }
+                if (format.fontWeight() >= QFont::Bold) {
+                    fragment_font.setBold(true);
+                }
+
+                const QRectF ink = QFontMetricsF(fragment_font).tightBoundingRect(text);
+                ink_ascent = qMax(ink_ascent, -ink.top());
+                ink_descent = qMax(ink_descent, ink.bottom());
+                continue;
+            }
+
+            if (type == sqrt_type || type == hat_type || type == overline_type) {
+                const QString content = format.property(math::prop::Content).toString();
+                const math::PartMetrics content_metrics = math::measurePart(content, font);
+                const InkExtents content_ink = measureInkExtents(content, font, content_metrics, gap);
+
+                if (type == sqrt_type) {
+                    ink_ascent = qMax(ink_ascent, content_ink.ascent + kVinculumGap);
+                } else if (type == hat_type) {
+                    const QFontMetricsF fm(font);
+                    const qreal em = fm.height();
+                    ink_ascent = qMax(ink_ascent, fm.capHeight() + params.hatGap * em + kHatHeightEm * em);
+                } else {
+                    ink_ascent = qMax(ink_ascent, QFontMetricsF(font).capHeight() + kOverlineGap);
+                }
+
+                ink_descent = qMax(ink_descent, content_ink.descent);
+                continue;
+            }
+
+            if (type == frac_type) {
+                const QString num = format.property(math::prop::FracNum).toString();
+                const QString den = format.property(math::prop::FracDen).toString();
+
+                const PartBox num_box = measureFractionPart(num, font, gap);
+                const PartBox den_box = measureFractionPart(den, font, gap);
+
+                const FracGeom geom = fractionGeometry(num_box, den_box, font, gap);
+
+                ink_ascent = qMax(ink_ascent, geom.height);
+                ink_descent = qMax(ink_descent, geom.descent);
+                continue;
+            }
+
+            if (type == script_type) {
+                /*
+                 * Скрипты (x^2, a_i, пара столбиком) — те же смещения
+                 * и масштабы, что в measureScript(); иначе верхний
+                 * скрипт в числителе или нижний в знаменателе залез бы
+                 * на черту дроби.
+                 */
+                const QFontMetricsF fm(font);
+                const qreal em = fm.height();
+
+                auto part_ink = [&](const QString& part_html, qreal scale) -> InkExtents {
+                    const QFont part_font = math::minidoc::scaledFont(font, scale);
+                    const math::PartMetrics part_metrics = math::measurePart(part_html, part_font);
+                    return measureInkExtents(part_html, part_font, part_metrics, gap);
+                };
+
+                const QString mode = format.property(math::prop::ScriptMode).toString();
+                const QChar script_mode = mode.isEmpty() ? QLatin1Char('u') : mode.at(0);
+
+                if (script_mode == QLatin1Char('b')) {
+                    const QString low_html = format.property(math::prop::BigOpLow).toString();
+                    const QString high_html = format.property(math::prop::BigOpHigh).toString();
+
+                    if (!high_html.isEmpty()) {
+                        const InkExtents high = part_ink(high_html, params.scriptScale * params.superScale);
+                        ink_ascent = qMax(ink_ascent, (params.superRise + params.pairRowGap / 2.0) * em + high.ascent);
+                    }
+                    if (!low_html.isEmpty()) {
+                        const InkExtents low = part_ink(low_html, params.scriptScale * params.subScale);
+                        ink_descent = qMax(ink_descent, (params.subDrop + params.pairRowGap / 2.0) * em + low.descent);
+                    }
+                } else {
+                    const bool is_sup = (script_mode == QLatin1Char('u'));
+                    const QString content = format.property(math::prop::Content).toString();
+
+                    if (!content.isEmpty()) {
+                        const qreal scale = params.scriptScale * (is_sup ? params.superScale : params.subScale);
+                        const InkExtents part = part_ink(content, scale);
+                        const qreal shift = (is_sup ? params.superRise : params.subDrop) * em;
+
+                        if (is_sup) {
+                            ink_ascent = qMax(ink_ascent, shift + part.ascent);
+                            ink_descent = qMax(ink_descent, qMax(0.0, part.descent - shift));
+                        } else {
+                            ink_ascent = qMax(ink_ascent, qMax(0.0, part.ascent - shift));
+                            ink_descent = qMax(ink_descent, shift + part.descent);
+                        }
+                    }
+                }
+                continue;
+            }
+
+            /* Неизвестный inline-объект: прежние оценки по строке шрифта. */
+            return fallback();
+        }
+    }
+
+    InkExtents extents;
+    extents.ascent = ink_ascent;
+    extents.descent = ink_descent;
+    return extents;
 }
 
 /*
@@ -145,7 +335,7 @@ qreal visualDescent(const QString& html, const QFont& font, qreal gap)
                 const PartBox num_box = measureFractionPart(num, font, gap);
                 const PartBox den_box = measureFractionPart(den, font, gap);
 
-                const FracGeom geom = fractionGeometry(num, den, num_box, den_box, font, gap);
+                const FracGeom geom = fractionGeometry(num_box, den_box, font, gap);
 
                 descent = qMax(descent, geom.descent);
             }
@@ -187,19 +377,20 @@ QSizeF FractionObject::intrinsicSize(QTextDocument* document, int, const QTextFo
     /*
      * В display-режиме (блочная формула) числитель и знаменатель
      * набираются полным размером, как в TeX text-стиле; inline-дробь
-     * остаётся уменьшенной (factor 0.9). Ключ кэша строится по
-     * part_font, поэтому два режима не смешиваются.
+     * остаётся уменьшенной (константа kFracPartScale). Ключ кэша
+     * строится по part_font, поэтому два режима не смешиваются.
      */
     const bool display = format.property(math::prop::Display).toBool();
-    const QFont part_font = display ? base_font : math::minidoc::scaledFont(base_font, 0.9);
+    const QFont part_font = display ? base_font : math::minidoc::scaledFont(base_font, kFracPartScale);
 
     const QString cache_key = QStringLiteral("frac-size|") + part_font.key() + QLatin1Char('|') + (math::isMiddleAligned(format) ? QLatin1Char('1') : QLatin1Char('0')) + QLatin1Char('|') + num + QLatin1Char('|') + den;
 
     return math::cachedSize(cache_key, [&]() -> QSizeF {
-        const PartBox num_box = measureFractionPart(num, part_font, kFracBarGap);
-        const PartBox den_box = measureFractionPart(den, part_font, kFracBarGap);
+        const qreal gap = fractionBarGapPx(base_font);
+        const PartBox num_box = measureFractionPart(num, part_font, gap);
+        const PartBox den_box = measureFractionPart(den, part_font, gap);
 
-        const FracGeom geom = fractionGeometry(num, den, num_box, den_box, base_font, kFracBarGap);
+        const FracGeom geom = fractionGeometry(num_box, den_box, base_font, gap);
 
         const qreal width = qMax(num_box.width, den_box.width) + kFracHPad * 2.0;
 
@@ -219,7 +410,7 @@ void FractionObject::drawObject(QPainter* painter, const QRectF& rect, QTextDocu
     QFont base_font = math::resolveBaseFont(format, document);
 
     const bool display = format.property(math::prop::Display).toBool();
-    const QFont part_font = display ? base_font : math::minidoc::scaledFont(base_font, 0.9);
+    const QFont part_font = display ? base_font : math::minidoc::scaledFont(base_font, kFracPartScale);
 
     const QString cache_key = QStringLiteral("frac|") + part_font.key() + QLatin1Char('|') + num + QLatin1Char('|') + den;
 
@@ -230,8 +421,9 @@ void FractionObject::drawObject(QPainter* painter, const QRectF& rect, QTextDocu
         num_document->setTextWidth(-1.0);
         den_document->setTextWidth(-1.0);
 
-        const PartBox num_box = measureFractionPart(num, part_font, kFracBarGap);
-        const PartBox den_box = measureFractionPart(den, part_font, kFracBarGap);
+        const qreal gap = fractionBarGapPx(base_font);
+        const PartBox num_box = measureFractionPart(num, part_font, gap);
+        const PartBox den_box = measureFractionPart(den, part_font, gap);
 
         /*
          * Геометрия дроби берётся из fractionGeometry() — того же
@@ -240,13 +432,13 @@ void FractionObject::drawObject(QPainter* painter, const QRectF& rect, QTextDocu
          * базовым линиям: зазор до черты отсчитывается от визуальных
          * ascent/descent, а не от полной высоты мини-документа.
          */
-        const FracGeom geom = fractionGeometry(num, den, num_box, den_box, base_font, kFracBarGap);
+        const FracGeom geom = fractionGeometry(num_box, den_box, base_font, gap);
 
         const qreal baseline = math::isMiddleAligned(format) ? math::middleAlignedBaseline(r, base_font) : r.bottom();
         const qreal bar_y = baseline - geom.bar_offset;
-        const qreal num_baseline = bar_y - kFracBarGap - num_box.descent;
+        const qreal num_baseline = bar_y - gap - num_box.ink_descent;
         const qreal num_top = num_baseline - num_box.ascent;
-        const qreal den_baseline = bar_y + kFracBarGap + den_box.ascent;
+        const qreal den_baseline = bar_y + gap + den_box.ink_ascent;
         const qreal den_top = den_baseline - den_box.ascent;
 
         p.save();
@@ -285,18 +477,32 @@ SqrtObject* SqrtObject::instance()
 QSizeF SqrtObject::intrinsicSize(QTextDocument* document, int, const QTextFormat& format)
 {
     const QString html = format.property(math::prop::Content).toString();
+    const QString index_html = format.property(math::prop::SqrtIndex).toString();
     const QFont base_font = math::resolveBaseFont(format, document);
-    const QString cache_key = QStringLiteral("sqrt-size|") + base_font.key() + QLatin1Char('|') + html;
+    const QString cache_key = QStringLiteral("sqrt-size|") + base_font.key() + QLatin1Char('|') + html +
+        QLatin1Char('|') + index_html;
 
     return math::cachedSize(cache_key, [&]() -> QSizeF {
         const math::PartMetrics metrics = math::measurePart(html, base_font);
         const qreal width = kRadicalWidth + metrics.size.width() + kRightPad;
 
+        /*
+         * Индекс корня (\sqrt[n]{...}) рисуется скриптовым шрифтом
+         * над левым концом винкулума (низ индекса — на sqrtIndexGap
+         * над чертой), поэтому его выступ входит в max_up объекта.
+         */
+        qreal index_up = 0.0;
+        if (!index_html.isEmpty()) {
+            const math::PartMetrics index_metrics =
+                math::measurePart(index_html, scriptFont(base_font, true));
+            index_up = kVinculumGap + sqrtIndexGapPx(base_font) + index_metrics.ascent;
+        }
+
         // Базовая линия radicand'а ставится на базовую линию строки,
         // поэтому над ней нужно ровно ascent + зазор под винкулум.
         // Descent (хвосты букв) теперь входит в descent inline-объекта,
         // чтобы строка и её перерисовка учитывали свисающую часть.
-        const qreal max_up = metrics.ascent + kVinculumGap;
+        const qreal max_up = metrics.ascent + kVinculumGap + index_up;
         const qreal max_down = metrics.size.height() - metrics.ascent;
         const qreal height = math::middleAlignedHeight(max_up, max_down, base_font);
 
@@ -307,8 +513,10 @@ QSizeF SqrtObject::intrinsicSize(QTextDocument* document, int, const QTextFormat
 void SqrtObject::drawObject(QPainter* painter, const QRectF& rect, QTextDocument* document, int, const QTextFormat& format)
 {
     const QString content_html = format.property(math::prop::Content).toString();
+    const QString index_html = format.property(math::prop::SqrtIndex).toString();
     QFont base_font = math::resolveBaseFont(format, document);
-    const QString cache_key = QStringLiteral("sqrt|") + base_font.key() + QLatin1Char('|') + content_html;
+    const QString cache_key = QStringLiteral("sqrt|") + base_font.key() + QLatin1Char('|') + content_html +
+        QLatin1Char('|') + index_html;
 
     math::drawCached(painter, rect, cache_key, [&](QPainter& p, const QRectF& r) {
         std::unique_ptr<QTextDocument> content_document(math::minidoc::create(content_html, base_font));
@@ -348,6 +556,27 @@ void SqrtObject::drawObject(QPainter* painter, const QRectF& rect, QTextDocument
         p.drawLine(QLineF(radical_x, baseline_y - kRadicalWidth * 0.6, radical_x + kRadicalWidth * 0.32, baseline_y));
         p.drawLine(QLineF(radical_x + kRadicalWidth * 0.32, baseline_y, radicand_x, vinculum_y));
 
+        /*
+         * Индекс корня \sqrt[n]{...}: скриптовый шрифт над левым
+         * концом винкулума, как в TeX. Низ индекса опущен до
+         * кромки radical (sqrtIndexGap над чертой, настраивается
+         * в диалоге «Отображение формул…»): индекс sit-ит на
+         * диагонали radical, а не висит высоко над ней.
+         */
+        if (!index_html.isEmpty()) {
+            std::unique_ptr<QTextDocument> index_document(
+                math::minidoc::create(index_html, scriptFont(base_font, true)));
+            index_document->setTextWidth(-1.0);
+
+            const math::PartMetrics index_metrics = math::measurePart(index_html, scriptFont(base_font, true));
+            const qreal index_baseline = vinculum_y - kVinculumGap - sqrtIndexGapPx(base_font);
+
+            p.save();
+            p.translate(radical_x, index_baseline - index_metrics.ascent);
+            math::minidoc::paint(&p, index_document.get());
+            p.restore();
+        }
+
         p.restore();
     });
 }
@@ -356,6 +585,48 @@ void SqrtObject::drawObject(QPainter* painter, const QRectF& rect, QTextDocument
  * Inline-объект \hat{...}: рисует circumflex (крышу) точно по центру
  * над аргументом, не смещая базовую линию строки.
  */
+namespace {
+
+/*
+ * Ширина и высота крышечки — фиксированные доли em (не пиксели), чтобы
+ * крышечка масштабировалась вместе со шрифтом и не вытягивалась при
+ * изменении параметра. Настраивается только зазор над аргументом
+ * (hatGap).
+ */
+struct HatGeometry {
+    qreal hat_width = 0.0;
+    qreal hat_height = 0.0;
+    qreal gap = 0.0;
+    qreal cap_height = 0.0;
+    qreal font_ascent = 0.0;
+    qreal max_up = 0.0;
+    qreal max_down = 0.0;
+};
+
+/* Единая геометрия крышечки для intrinsicSize() и drawObject(). */
+HatGeometry measureHat(const QFont& base_font, const math::PartMetrics& metrics)
+{
+    const math::RenderParams& params = math::renderParams();
+    const QFontMetricsF fm(base_font);
+    const qreal em = fm.height();
+
+    HatGeometry g;
+    g.hat_width = kHatWidthEm * em;
+    g.hat_height = kHatHeightEm * em;
+    g.gap = params.hatGap * em;
+    g.cap_height = fm.capHeight();
+    g.font_ascent = fm.ascent();
+
+    // Верх крыши и ascent аргумента — над базовой линией, хвосты
+    // аргумента (descent) — под ней.
+    g.max_up = qMax(g.font_ascent, g.cap_height + g.gap + g.hat_height);
+    g.max_down = metrics.size.height() - g.font_ascent;
+
+    return g;
+}
+
+} // namespace
+
 HatObject* HatObject::instance()
 {
     static HatObject object;
@@ -370,14 +641,9 @@ QSizeF HatObject::intrinsicSize(QTextDocument* document, int, const QTextFormat&
 
     return math::cachedSize(cache_key, [&]() -> QSizeF {
         const math::PartMetrics metrics = math::measurePart(html, base_font);
-        const QFontMetrics part_fm(base_font);
-        const qreal width = qMax(metrics.size.width(), static_cast<qreal>(kHatWidth));
-
-        // Верх крыши и ascent аргумента — над базовой линией, хвосты
-        // аргумента (descent) — под ней.
-        const qreal max_up = qMax(static_cast<qreal>(part_fm.ascent()), static_cast<qreal>(part_fm.capHeight()) + kHatGap + kHatHeight);
-        const qreal max_down = metrics.size.height() - part_fm.ascent();
-        const qreal height = math::middleAlignedHeight(max_up, max_down, base_font);
+        const HatGeometry g = measureHat(base_font, metrics);
+        const qreal width = qMax(metrics.size.width(), g.hat_width);
+        const qreal height = math::middleAlignedHeight(g.max_up, g.max_down, base_font);
 
         return QSizeF(width + kRightPad, height);
     });
@@ -390,7 +656,9 @@ void HatObject::drawObject(QPainter* painter, const QRectF& rect, QTextDocument*
     const QString cache_key = QStringLiteral("hat|") + base_font.key() + QLatin1Char('|') + content_html;
 
     math::drawCached(painter, rect, cache_key, [&](QPainter& p, const QRectF& r) {
-        const QFontMetrics part_fm(base_font);
+        const math::PartMetrics metrics = math::measurePart(content_html, base_font);
+        const HatGeometry g = measureHat(base_font, metrics);
+
         std::unique_ptr<QTextDocument> content_document(math::minidoc::create(content_html, base_font));
         content_document->setTextWidth(-1.0);
 
@@ -402,12 +670,12 @@ void HatObject::drawObject(QPainter* painter, const QRectF& rect, QTextDocument*
          * не всплывал над остальной формулой.
          */
         const qreal baseline_y = math::middleAlignedBaseline(r, base_font);
-        const qreal content_top_y = baseline_y - part_fm.ascent();
+        const qreal content_top_y = baseline_y - g.font_ascent;
 
         // Основание крыши — вплотную над капительными буквами аргумента
         // (cap height), а не над ascent шрифта, иначе шапка сидит
         // слишком высоко над буквой.
-        const qreal hat_base_y = baseline_y - part_fm.capHeight() - kHatGap;
+        const qreal hat_base_y = baseline_y - g.cap_height - g.gap;
 
         p.save();
         p.setRenderHint(QPainter::Antialiasing, true);
@@ -421,8 +689,8 @@ void HatObject::drawObject(QPainter* painter, const QRectF& rect, QTextDocument*
         // Circumflex (крыша) по центру над аргументом.
         const qreal cx = r.left() + (r.width() - kRightPad) / 2.0;
         p.setPen(QPen(p.pen().color(), 1.2));
-        p.drawLine(QLineF(cx - kHatWidth / 2.0, hat_base_y, cx, hat_base_y - kHatHeight));
-        p.drawLine(QLineF(cx, hat_base_y - kHatHeight, cx + kHatWidth / 2.0, hat_base_y));
+        p.drawLine(QLineF(cx - g.hat_width / 2.0, hat_base_y, cx, hat_base_y - g.hat_height));
+        p.drawLine(QLineF(cx, hat_base_y - g.hat_height, cx + g.hat_width / 2.0, hat_base_y));
 
         p.restore();
     });
@@ -504,7 +772,7 @@ void OverlineObject::drawObject(QPainter* painter, const QRectF& rect, QTextDocu
  * (точные метрики шрифта, без hinting-смещений), после чего
  * drawText рисует символ с базовой линией, сдвинутой так, чтобы
  * центр глифа оказался на math axis — половине x-height над
- * базовой линией.
+ * базовой линией, плюс настраиваемое смещение operatorAxisShift.
  */
 OperatorObject* OperatorObject::instance()
 {
@@ -525,27 +793,30 @@ QSizeF OperatorObject::intrinsicSize(QTextDocument* document, int, const QTextFo
 
     return math::cachedSize(cache_key, [&]() -> QSizeF {
         const QFontMetricsF fm(base_font);
+        const math::RenderParams& params = math::renderParams();
+        const qreal em = fm.height();
 
         QPainterPath glyph_path;
         glyph_path.addText(0.0, 0.0, base_font, symbol);
         const QRectF glyph = glyph_path.boundingRect();
 
         const qreal math_axis = fm.xHeight() * 0.5;
+        const qreal shift = params.operatorAxisShift * em;
         const qreal half_height = (glyph.bottom() - glyph.top()) / 2.0;
 
         /*
-         * Объект выровнен по базовой линии (AlignBaseline): его низ
-         * совпадает с baseline строки, а высота — выступ глифа над
-         * ней. 1px запаса нужен, чтобы сглаживание не обрезалось по
-         * верхнему краю rect.
-         *
-         * AlignMiddle здесь не подходит: если объект ниже строки,
-         * Qt центрирует его по высоте строки, и восстановить baseline
-         * по rect уже нельзя (операторы всплывали над math axis).
+         * Смещение учитывается и в max_up, и в max_down: при
+         * operatorAxisShift < 0 глиф уходит под базовую линию, и без
+         * запаса в max_down он обрезался бы по rect при blit-прокрутке.
+         * 1px запаса нужен, чтобы сглаживание не обрезалось по краю.
          */
-        const qreal height = math_axis + half_height + 1.0;
+        const qreal max_up = math_axis + shift + half_height + 1.0;
+        const qreal max_down = qMax(0.0, half_height - math_axis - shift + 1.0);
+        const qreal height = math::middleAlignedHeight(max_up, max_down, base_font);
 
-        return QSizeF(fm.horizontalAdvance(symbol), height);
+        const qreal width = fm.horizontalAdvance(symbol) + 2.0 * params.operatorGap * em;
+
+        return QSizeF(width, height);
     });
 }
 
@@ -562,18 +833,29 @@ void OperatorObject::drawObject(QPainter* painter, const QRectF& rect, QTextDocu
 
     math::drawCached(painter, rect, cache_key, [&](QPainter& p, const QRectF& r) {
         const QFontMetricsF fm(base_font);
+        const math::RenderParams& params = math::renderParams();
+        const qreal em = fm.height();
 
         QPainterPath glyph_path;
         glyph_path.addText(0.0, 0.0, base_font, symbol);
         const QRectF glyph = glyph_path.boundingRect();
 
         const qreal math_axis = fm.xHeight() * 0.5;
-        const qreal baseline = r.bottom();
-        const qreal baseline_y = baseline - math_axis - glyph.center().y();
+        const qreal shift = params.operatorAxisShift * em;
+        const qreal baseline = math::middleAlignedBaseline(r, base_font);
+        const qreal baseline_y = baseline - math_axis - shift - glyph.center().y();
+        const qreal gap_x = params.operatorGap * em;
 
+        /*
+         * Глиф рисуется тем же QPainterPath, что и измеряется в
+         * intrinsicSize(): drawText добавляет hinting-смещение, из-за
+         * которого центр «=» уходил вверх относительно math axis
+         * (особенно заметно в мелком скриптовом размере).
+         */
         p.save();
-        p.setFont(base_font);
-        p.drawText(QPointF(r.left(), baseline_y), symbol);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.translate(r.left() + gap_x, baseline_y);
+        p.fillPath(glyph_path, p.pen().color());
         p.restore();
     });
 }
@@ -622,7 +904,7 @@ void MatrixObject::drawObject(QPainter* painter, const QRectF& rect, QTextDocume
 {
     const QString content = format.property(math::prop::Content).toString();
     const QFont base_font = math::resolveBaseFont(format, document);
-    const QString cache_key = QStringLiteral("matrix|") + base_font.key() + QLatin1Char('|') + content;
+    const QString cache_key = QStringLiteral("matrix|") + QString::number(math::renderParamsVersion()) + QLatin1Char('|') + base_font.key() + QLatin1Char('|') + content;
 
     math::drawCached(painter, rect, cache_key, [&](QPainter& p, const QRectF& r) {
         const std::shared_ptr<const math::matrix::MatrixLayout> layout_ptr = math::matrix::layoutFor(content, base_font);
@@ -646,7 +928,7 @@ void MatrixObject::drawObject(QPainter* painter, const QRectF& rect, QTextDocume
 
         if (!layout.left_delim.isEmpty()) {
             math::matrix::drawDelimiter(&p, layout.left_delim, base_font, x, center_y, layout.left_width, layout.delim_height);
-            x += layout.left_width + math::matrix::kDelimGap;
+            x += layout.left_width + math::matrix::kDelimGap();
         }
 
         const qreal grid_left = x;
@@ -664,7 +946,7 @@ void MatrixObject::drawObject(QPainter* painter, const QRectF& rect, QTextDocume
                 for (int c = 0; c < boundary; ++c) {
                     line_x += layout.col_widths.at(c);
                 }
-                line_x += math::matrix::kHPad * (boundary - 1) + math::matrix::kHPad / 2.0;
+                line_x += math::matrix::kHPad() * (boundary - 1) + math::matrix::kHPad() / 2.0;
             }
             p.drawLine(QPointF(line_x, grid_top), QPointF(line_x, grid_top + layout.grid_height));
         }
@@ -677,9 +959,9 @@ void MatrixObject::drawObject(QPainter* painter, const QRectF& rect, QTextDocume
             } else if (line_row > 0 && line_row < row_count) {
                 line_y = grid_top;
                 for (int row = 0; row < line_row; ++row) {
-                    line_y += layout.row_heights.at(row) + math::matrix::kVPad;
+                    line_y += layout.row_heights.at(row) + math::matrix::kVPad();
                 }
-                line_y -= math::matrix::kVPad / 2.0;
+                line_y -= math::matrix::kVPad() / 2.0;
             }
             p.drawLine(QPointF(grid_left, line_y), QPointF(grid_left + layout.grid_width, line_y));
         }
@@ -700,10 +982,10 @@ void MatrixObject::drawObject(QPainter* painter, const QRectF& rect, QTextDocume
                     p.restore();
                 }
 
-                cell_x += layout.col_widths.at(c) + math::matrix::kHPad;
+                cell_x += layout.col_widths.at(c) + math::matrix::kHPad();
             }
 
-            row_y += row_height + math::matrix::kVPad;
+            row_y += row_height + math::matrix::kVPad();
         }
 
         if (!layout.right_delim.isEmpty()) {
@@ -745,6 +1027,8 @@ struct BigOpGeometry {
     bool has_low = false;
     bool has_high = false;
     qreal script_gap = 1.0;
+    QFont low_font;
+    QFont high_font;
 };
 
 BigOpGeometry measureBigOp(const QFont& base_font, const QString& symbol, const QChar& mode,
@@ -783,31 +1067,38 @@ BigOpGeometry measureBigOp(const QFont& base_font, const QString& symbol, const 
         g.glyph_bottom = g.glyph_bbox.bottom();
     }
 
-    const QFont script_font = math::minidoc::scaledFont(base_font, math::kScriptScale);
+    /*
+     * Пределы набираются тем же скриптовым шрифтом и по тем же
+     * em-параметрам, что и обычные степени/индексы в measureScript():
+     * один набор чисел на все скрипты.
+     */
+    const math::RenderParams& params = math::renderParams();
+    const qreal em = fm.height();
+    g.low_font = scriptFont(base_font, false);
+    g.high_font = scriptFont(base_font, true);
 
     if (!low_html.isEmpty()) {
-        const math::PartMetrics metrics = math::measurePart(low_html, script_font);
+        const math::PartMetrics metrics = math::measurePart(low_html, g.low_font);
         g.has_low = true;
         g.low_w = metrics.size.width();
         g.low_h = metrics.size.height();
     }
     if (!high_html.isEmpty()) {
-        const math::PartMetrics metrics = math::measurePart(high_html, script_font);
+        const math::PartMetrics metrics = math::measurePart(high_html, g.high_font);
         g.has_high = true;
         g.high_w = metrics.size.width();
         g.high_h = metrics.size.height();
     }
 
-    const qreal gap = 2.0;
-    const qreal em = fm.height();
+    const qreal gap = params.scriptGapX * em;
 
     if (mode == QLatin1Char('s')) {
         /* Пределы интеграла — справа: верхний над базовой линией, нижний под ней. */
         if (g.has_high) {
-            g.high_top = -0.35 * em - g.high_h;
+            g.high_top = -params.superRise * em - g.high_h;
         }
         if (g.has_low) {
-            g.low_top = 0.12 * em;
+            g.low_top = params.subDrop * em;
         }
         g.max_up = -g.glyph_top;
         g.max_down = g.glyph_bottom;
@@ -866,13 +1157,11 @@ void drawBigOp(QPainter& p, const QRectF& r, const QFont& base_font, const BigOp
         p.restore();
     }
 
-    const QFont script_font = math::minidoc::scaledFont(base_font, math::kScriptScale);
-
-    auto draw_part = [&](const QString& html, qreal top_offset, qreal part_width) {
+    auto draw_part = [&](const QString& html, const QFont& font, qreal top_offset, qreal part_width) {
         if (html.isEmpty()) {
             return;
         }
-        std::unique_ptr<QTextDocument> document(math::minidoc::create(html, script_font));
+        std::unique_ptr<QTextDocument> document(math::minidoc::create(html, font));
         document->setTextWidth(-1.0);
 
         const qreal x = (g.mode == QLatin1Char('s'))
@@ -885,8 +1174,8 @@ void drawBigOp(QPainter& p, const QRectF& r, const QFont& base_font, const BigOp
         p.restore();
     };
 
-    draw_part(high_html, g.high_top, g.high_w);
-    draw_part(low_html, g.low_top, g.low_w);
+    draw_part(high_html, g.high_font, g.high_top, g.high_w);
+    draw_part(low_html, g.low_font, g.low_top, g.low_w);
 }
 
 struct DelimGeometry {
@@ -933,7 +1222,7 @@ DelimGeometry measureDelimiter(const QFont& base_font, const QString& left, cons
         g.right_w = fm.horizontalAdvance(right);
     }
     g.natural_h = qMax(glyph_height(left), glyph_height(right));
-    g.delim_h = qMax(g.natural_h, g.content_h + 4.0);
+    g.delim_h = qMax(g.natural_h, g.content_h);
     g.gap = 2.0;
 
     g.width = g.left_w + (left.isEmpty() ? 0.0 : g.gap) + g.content_w +
@@ -1088,10 +1377,11 @@ void DelimiterObject::drawObject(QPainter* painter, const QRectF& rect, QTextDoc
  *
  * Вместо <sup>/<sub>, которые Qt уменьшает примерно до 0.58 и
  * жёстко поднимает/опускает, содержимое набирается скриптовым
- * размером 0.62 и ставится на управляемое смещение от базовой линии
- * строки: показатель — вверх на ~0.32 высоты строки, индекс — вниз
- * на ~0.12. Пара «индекс + степень» (режим 'b') рисуется столбиком,
- * оба скрипта выровнены по центру. Геометрия считается один раз и
+ * шрифтом (scriptScale * superScale/subScale) и ставится на
+ * управляемое смещение от базовой линии строки: показатель — вверх
+ * на superRise, индекс — вниз на subDrop (обе величины в em).
+ * Пара «индекс + степень» (режим 'b') рисуется столбиком, оба
+ * скрипта выровнены по центру. Геометрия считается один раз и
  * общая для intrinsicSize() и drawObject().
  */
 namespace {
@@ -1115,7 +1405,8 @@ struct ScriptGeometry {
     qreal low_shift = 0.0;
     qreal max_up = 0.0;
     qreal max_down = 0.0;
-    QFont part_font;
+    QFont part_font_up;
+    QFont part_font_down;
 };
 
 ScriptGeometry measureScript(const QFont& base_font, const QChar& mode, const QString& html,
@@ -1123,14 +1414,17 @@ ScriptGeometry measureScript(const QFont& base_font, const QChar& mode, const QS
 {
     ScriptGeometry g;
     g.mode = mode;
-    g.part_font = math::minidoc::scaledFont(base_font, math::kScriptScale);
 
+    const math::RenderParams& params = math::renderParams();
     const QFontMetricsF fm(base_font);
     const qreal em = fm.height();
 
+    g.part_font_up = scriptFont(base_font, true);
+    g.part_font_down = scriptFont(base_font, false);
+
     if (mode == QLatin1Char('b')) {
-        const math::PartMetrics low_metrics = math::measurePart(low_html, g.part_font);
-        const math::PartMetrics high_metrics = math::measurePart(high_html, g.part_font);
+        const math::PartMetrics low_metrics = math::measurePart(low_html, g.part_font_down);
+        const math::PartMetrics high_metrics = math::measurePart(high_html, g.part_font_up);
 
         g.low_w = low_metrics.size.width();
         g.low_h = low_metrics.size.height();
@@ -1140,25 +1434,26 @@ ScriptGeometry measureScript(const QFont& base_font, const QChar& mode, const QS
         g.high_ascent = high_metrics.ascent;
 
         g.part_w = qMax(g.low_w, g.high_w);
-        g.left_pad = 0.5;
+        g.left_pad = params.scriptGapX * em;
 
         /*
-         * Верхний и нижний скрипты разнесены по вертикали сильнее,
-         * чем одиночные: иначе при наборе столбиком a и b слипаются.
+         * Верхний скрипт поднимается на superRise, нижний опускается
+         * на subDrop, и оба дополнительно раздвигаются на pairRowGap/2:
+         * иначе строки пары наезжают друг на друга и на основание.
          */
-        g.high_shift = 0.5 * em;
-        g.low_shift = 0.3 * em;
+        g.high_shift = (params.superRise + params.pairRowGap / 2.0) * em;
+        g.low_shift = (params.subDrop + params.pairRowGap / 2.0) * em;
 
         g.max_up = g.high_shift + high_metrics.ascent;
         g.max_down = (low_metrics.size.height() - low_metrics.ascent) + g.low_shift;
         return g;
     }
 
-    const math::PartMetrics metrics = math::measurePart(html, g.part_font);
-
     const bool is_sup = (mode == QLatin1Char('u'));
-    g.left_pad = is_sup ? 1.0 : 0.5;
-    g.shift = (is_sup ? 0.32 : 0.12) * em;
+    const math::PartMetrics metrics = math::measurePart(html, is_sup ? g.part_font_up : g.part_font_down);
+
+    g.left_pad = params.scriptGapX * em;
+    g.shift = (is_sup ? params.superRise : params.subDrop) * em;
 
     g.part_w = metrics.size.width();
     g.part_h = metrics.size.height();
@@ -1225,8 +1520,8 @@ void ScriptObject::drawObject(QPainter* painter, const QRectF& rect, QTextDocume
         const qreal baseline = math::middleAlignedBaseline(r, base_font);
 
         if (mode == QLatin1Char('b')) {
-            std::unique_ptr<QTextDocument> low_document(math::minidoc::create(low_html, g.part_font));
-            std::unique_ptr<QTextDocument> high_document(math::minidoc::create(high_html, g.part_font));
+            std::unique_ptr<QTextDocument> low_document(math::minidoc::create(low_html, g.part_font_down));
+            std::unique_ptr<QTextDocument> high_document(math::minidoc::create(high_html, g.part_font_up));
             low_document->setTextWidth(-1.0);
             high_document->setTextWidth(-1.0);
 
@@ -1246,7 +1541,8 @@ void ScriptObject::drawObject(QPainter* painter, const QRectF& rect, QTextDocume
             return;
         }
 
-        std::unique_ptr<QTextDocument> part_document(math::minidoc::create(content, g.part_font));
+        const bool is_sup = (mode == QLatin1Char('u'));
+        std::unique_ptr<QTextDocument> part_document(math::minidoc::create(content, is_sup ? g.part_font_up : g.part_font_down));
         part_document->setTextWidth(-1.0);
 
         const qreal part_baseline = (mode == QLatin1Char('u')) ? baseline - g.shift : baseline + g.shift;

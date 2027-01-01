@@ -19,10 +19,11 @@ Application sources are grouped into three folders by subsystem: `app/` (window 
 | File | Purpose |
 |------|---------|
 | `main.cpp` | Application entry point. Creates `QApplication` and `MainWindow`. |
-| `mainwindow.h` / `mainwindow.cpp` | Main window: tab management, open/save/close files, settings dialog, and status bar. |
+| `mainwindow.h` / `mainwindow.cpp` | Main window: tab management, open/save/close files, settings dialog, math render-params application (`applyMathRenderParams()`), and status bar. |
 | `editorwidget.h` / `editorwidget.cpp` | Composite widget containing `CodeEditor` (source) and `MarkdownGraphicsView` (preview) in a `QStackedWidget`. Handles render-mode switching, scroll synchronization, and reparsing on text changes. |
-| `settings.h` / `settings.cpp` | `Settings` struct (line numbers, word wrap, code-block height limit). Loads and saves settings via `QSettings` INI file. |
-| `settingsdialog.h` / `settingsdialog.cpp` | Modal dialog for editing settings. |
+| `settings.h` / `settings.cpp` | `Settings` struct (line numbers, word wrap, code-block height limit, math render params). Loads and saves settings via `QSettings` INI file; unknown/missing keys fall back to the defaults from `math::RenderParams`. |
+| `settingsdialog.h` / `settingsdialog.cpp` | Modal dialog for editing settings. Also hosts a nested `MathRenderDialog` (an «Отображение формул…» button) and persists its result into `m_mathRender` on `Accepted`. |
+| `MathRenderDialog.h` / `MathRenderDialog.cpp` / `MathRenderDialog.ui` | «Вид → Отображение формул…» dialog for live-tuning the implicit LaTeX render parameters (`math::RenderParams`: script scale, fraction parts, matrix paddings). Values are applied immediately so the result is visible in the preview pane; on cancel the params are restored to what they were before opening. `rebuildPreview()` is the single point of preview rebuild (HTML → handlers → objects); any new code that wants to refresh a preview must call it instead of re-assembling that sequence. |
 | `SearchPanel.h` / `SearchPanel.cpp` / `SearchPanel.ui` | Find panel shown in a `QDockWidget` (toggled by `Ctrl+F` from `MainWindow`). Multi-level fuzzy search over the source `QPlainTextEdit`: exact, case-folded, whitespace-equivalent, lookalike Cyrillic↔Latin, dash-equivalent, and full dash-as-space normalization. Results are grouped by the strictest matching level in a `QListWidget` and highlighted in the editor via `QTextEdit::ExtraSelection`. `setEditor()` rebinds the panel to the active tab's editor. |
 | `OpenDirectoryDialog.h` / `OpenDirectoryDialog.cpp` / `OpenDirectoryDialog.ui` | Custom «File → Open directory…» dialog (not `QFileDialog`). Recursively scans the chosen root, lists every file type actually present (extensions plus the two extension-less categories «text» / «binary») with per-row «Show» and «Date» checkboxes, a separate «Folders» row, and a display-style combo. Returns the path, selected categories, date categories, folder flags, and style. |
 | `DirectoryTreeWidget.h` / `DirectoryTreeWidget.cpp` | Non-widget helper: static `buildText()` renders a directory tree in three styles (`Flat`, `Tree`, `TreeOutput`), files before folders at every level, with optional per-category and per-folder modification dates aligned in one column. Also hosts `looksBinaryFile()`, the 8 KiB heuristic that splits extension-less files into text and binary. The resulting text is inserted into a standard `EditorWidget` tab by `MainWindow::openDirectory()`. |
@@ -45,10 +46,10 @@ Application sources are grouped into three folders by subsystem: `app/` (window 
 
 | File | Purpose |
 |------|---------|
-| `MarkdownMathObjects.h` / `MarkdownMathObjects.cpp` | Public facade: declares the inline-object classes (`FractionObject`, `SqrtObject`, `HatObject`, `OverlineObject`, `OperatorObject`, `MatrixObject`) and implements `registerHandlers()` / `installObjects()`. `installObjects()` is built on `math::scanRanges()` (single-pass marker scanner, implemented here) and replaces PUA marker sequences with inline objects. |
-| `MathSupport.h` / `MathSupport.cpp` | Shared math infrastructure: the fixed PUA marker protocol (`U+E000…U+E068`, values must not change), `Kind` enum, object type ids (`objectTypeId()`), format property keys (`math::prop::*`), pixmap/size caches (`drawCached()`, `cachedSize()`), font/metrics helpers (`resolveBaseFont()`, `middleAlignedHeight/Baseline()`), HTML fragment extraction, one-shot part measurement (`measurePart()`), and the mini-document factory `minidoc::{scaledFont, create, paint}`. |
-| `MathInlineObjects.cpp` | Method implementations of all six inline-object classes declared in `MarkdownMathObjects.h`. File-local: `FracGeom`/`fractionGeometry()` (used only by fractions). Cache-key formats (`"frac|"`, `"sqrt-size|"` …) are part of the runtime contract and must not change. |
-| `MatrixLayout.h` / `MatrixLayout.cpp` | Matrix/system layout subsystem: geometry constants, `MatrixCell`, `MatrixLayout` struct, environment-name detection, delimiter selection, cell mini-document building (`buildLayout()`), cached layouts (`layoutFor()`, cleared at ≥1024 entries) and glyph delimiters (`drawDelimiter()`). |
+| `MarkdownMathObjects.h` / `MarkdownMathObjects.cpp` | Public facade: declares the inline-object classes (`FractionObject`, `SqrtObject`, `HatObject`, `OverlineObject`, `OperatorObject`, `MatrixObject`, `BigOperatorObject`, `DelimiterObject`, `ScriptObject`) and implements `registerHandlers()` / `installObjects()`. `installObjects()` is built on `math::scanRanges()` (single-pass marker scanner, implemented here) and replaces PUA marker sequences with inline objects. |
+| `MathSupport.h` / `MathSupport.cpp` | Shared math infrastructure: the fixed PUA marker protocol (`U+E000…U+E095`, values must not change), `Kind` enum (nine kinds: Frac, Sqrt, Hat, Operator, Overline, Matrix, BigOp, Delimiter, Script), object type ids (`objectTypeId()`), format property keys (`math::prop::*`), the global render-parameter struct `RenderParams` with `renderParams()` / `bumpRenderParamsVersion()` / `renderParamsVersion()`, pixmap/size caches (`drawCached()`, `cachedSize()` — cache keys are prefixed with the params version so a bump invalidates them), font/metrics helpers (`resolveBaseFont()`, `middleAlignedHeight/Baseline()`), HTML fragment extraction, one-shot part measurement (`measurePart()`), and the mini-document factory `minidoc::{scaledFont, create, paint}`. |
+| `MathInlineObjects.cpp` | Method implementations of all nine inline-object classes declared in `MarkdownMathObjects.h`. File-local geometry helpers: `FracGeom`/`fractionGeometry()` (fractions), `HatGeometry`, `BigOpGeometry`, `DelimGeometry`/`measureDelimiter()`, `ScriptGeometry`. Cache-key formats (`"frac|"`, `"sqrt-size|"`, `"matrix|"`, …) are part of the runtime contract and must not change. |
+| `MatrixLayout.h` / `MatrixLayout.cpp` | Matrix/system layout subsystem: geometry constants, `MatrixCell`, `MatrixLayout` struct, environment-name detection, delimiter selection, cell mini-document building (`buildLayout()`), cached layouts (`layoutFor()`, cleared at ≥1024 entries; cache keys include the render-params version) and glyph delimiters (`drawDelimiter()`). |
 
 ### Rendering flow
 
@@ -62,6 +63,8 @@ Application sources are grouped into three folders by subsystem: `app/` (window 
 ### Notes for changes
 
 - Keep `MarkdownGraphicsView` as the coordinator for the preview. Put Markdown-to-HTML conversion in `markdown/MarkdownHtmlRenderer`, math inline-object classes in `math/MathInlineObjects.cpp` (facade and marker scanner in `math/MarkdownMathObjects.cpp`, shared infrastructure in `math/MathSupport.*`, matrix layout in `math/MatrixLayout.*`), code-block behavior in `markdown/MarkdownCodeBlocks`, and source-navigation method definitions in `markdown/MarkdownSourceNavigation.cpp`.
+- Math render parameters live in the single global `math::renderParams()` (`math::RenderParams`). Change them only through `MathRenderDialog` / settings; after a change call `math::bumpRenderParamsVersion()` so cached pixmaps/layouts and cache keys are invalidated. Any new code that wants to refresh a preview must go through `MathRenderDialog::rebuildPreview()`, not re-assemble the «setHtml → handlers → objects» sequence itself.
+- The PUA marker protocol (`U+E000…U+E095`) is shared between `Tex_AST_v2` (emits markers) and `math/` (consumes them). Marker values are a runtime contract: never renumber existing ones; add new ranges at the end in both places.
 - `MarkdownCodeBlocks.cpp` and `MarkdownSourceNavigation.cpp` define methods declared in `MarkdownGraphicsView.h`; they are separate implementation files, not separate manager classes.
 - `MarkdownMathObjects.h` contains the `Q_OBJECT` declarations for the math object classes. Let Qt `AUTOMOC` process the header. Do not add a manual `#include "*.moc"` for these classes.
 - When adding or moving application source files, update the `PROJECT_SOURCES` list in `CMakeLists.txt` (paths are relative to the project root: `app/...`, `markdown/...`, `math/...`). Do not edit generated files under `build/`; they are recreated by CMake and Qt's build steps.
@@ -73,11 +76,11 @@ Application sources are grouped into three folders by subsystem: `app/` (window 
 
 | File | Purpose |
 |------|---------|
-| `run.sh` | Wrapper that launches `md_view` from the project root. Picks a build directory (`BUILD_TYPE`, default `Release_min_size`), checks required packages (Mesa/swrast, `glxinfo`, Noto Color Emoji and Noto CJK fonts, Qt 6 libraries), detects Wayland/X11 and GPU availability, sets `QT_QPA_PLATFORM`, software-rendering and `LD_LIBRARY_PATH` variables, then `exec`s the binary. Flags: `--build <type>`, `--list-builds`, `--force-software`, `--no-check`, and `-- <args>` to pass arguments through. |
-| `packer.sh` | Builds a portable Linux distribution: copies the binary plus the project's own libraries (`md_lexer_v2`, `Tex_AST_v2`, `highlight`; tree-sitter is statically linked into `libhighlight.so`) into `dist/`, sets `$ORIGIN`-relative RPATH via `patchelf` (falls back to generating `launch.sh` with `LD_LIBRARY_PATH`), writes `README.txt` and packs `md_view-<build>-<date>.tar.gz`. Qt 6 is expected from the host system. `./packer.sh clean` removes `dist/` and the archives. |
+| `run.sh` | Wrapper that launches `md_view` from the project root. Picks a build directory (`BUILD_TYPE`, default `Release_min_size`; e.g. `Release_min_size_qt5` for a Qt 5 build), checks required packages (Mesa/swrast, `glxinfo`, Noto Color Emoji and Noto CJK fonts, Qt libraries), detects Wayland/X11 and GPU availability, sets `QT_QPA_PLATFORM`, software-rendering and `LD_LIBRARY_PATH` variables, then `exec`s the binary. Flags: `--build <type>`, `--list-builds`, `--force-software`, `--no-check`, and `-- <args>` to pass arguments through. |
+| `packer.sh` | Builds a portable Linux distribution: copies the binary plus the project's own libraries (`md_lexer_v2`, `Tex_AST_v2`, `highlight`; tree-sitter is statically linked into `libhighlight.so`) into `dist/`, sets `$ORIGIN`-relative RPATH via `patchelf` (falls back to generating `launch.sh` with `LD_LIBRARY_PATH`), writes `README.txt` and packs `md_view-<build>-<date>.tar.gz`. The Qt version expected from the host system follows the build directory being packed. `./packer.sh clean` removes `dist/` and the archives. |
 | `.clang-format` | Formatting rules for the C++ sources: LLVM base, 120-column limit, 4-space indent, attached braces, argument/parameter bin-packing enabled, and `SortIncludes: Never` (include order is preserved). |
 | `README.md` | User-facing project documentation: feature list, usage, and a description of `run.sh` / `packer.sh` and `build/Release_min_size/setup_mdview.sh` (registers the `Release_min_size` build as the default handler for `.md` files). |
-| `CMakeLists.txt` | Qt/CMake build definition of the application (`PROJECT_SOURCES` with `app/`, `markdown/`, `math/` paths, include directories for those folders, `HIGHLIGHT_DIR`, `AUTOMOC`). |
+| `CMakeLists.txt` | Qt/CMake build definition of the application (`PROJECT_SOURCES` with `app/`, `markdown/`, `math/` paths, include directories for those folders, `HIGHLIGHT_DIR`, `AUTOMOC`). Uses Qt 6 by default; `-DFORCE_QT5=ON` builds against Qt 5 instead (the sources stay compatible with both). |
 
 ---
 
@@ -95,6 +98,7 @@ Files in `samples/` are manual visual test fixtures for the renderer; they are o
 | `python_hl_test.md` / `python_hl_test.py` | Python syntax highlighting checks inside a fenced `python` code block (and the same code as a standalone file). |
 | `svg_test.md` | SVG rendering checks: relative and absolute image paths and inline SVG. |
 | `формулы_лагуна.md` | Real-world document with dense math formulas, used as a rendering stress test. |
+| `test_latex.md` | Broad LaTeX rendering check: inline formulas, limits (`\lim`), sums/integrals with scripts, fractions, Greek letters. |
 | `test_asset.svg` | Image asset referenced by `svg_test.md`. |
 
 ---
@@ -126,17 +130,17 @@ A standalone library with no Qt dependency that lexes, parses, and renders LaTeX
 
 | File | Purpose |
 |------|---------|
-| `expression_types.h` | AST node definitions: `TokenKind` enum, `Token` struct, and AST node classes such as `Number`, `Identifier`, `GreekSymbol`, `CommandNode`, `CommandWithArgument`, `UnaryOperation`, `BinaryOperation`, `Power`, and `Subscript`. |
+| `expression_types.h` | AST node definitions: `TokenKind` enum, `Token` struct, and AST node classes such as `Number`, `Identifier`, `GreekSymbol`, `CommandNode`, `CommandWithArgument`, `UnaryOperation`, `BinaryOperation`, `Power`, `Subscript`, `Group`, and `MatrixEnvironment`. |
 | `math_lexer.h` / `math_lexer.cpp` | Lexes LaTeX source into a token stream. Handles math-mode delimiters (`$`, `$$`, `\(`, `\[`), numbers, identifiers, Greek letters, and LaTeX commands. |
-| `math_parser.h` / `math_parser.cpp` | Recursive-descent parser. Builds an AST from tokens. Supports relations, addition, multiplication, unary and postfix operations, `\frac`, `\hat`, `\mathbf`, `\sqrt`, `\mathcal`, parentheses, brackets, and absolute-value bars. |
-| `math_renderer.h` / `math_renderer.cpp` | Renders the AST to HTML. Contains the node-walking core (`render_node`, matrix environments) and the public API: `render_inline_formula()` handles inline formulas and `render_block_formula()` handles block formulas. The output may include marker sequences consumed by the Qt preview's math-object layer. |
-| `math_renderer_symbols.h` / `.cpp` | Symbol tables and PUA markers shared by the renderer: `encode_pua_marker`, `axis_operator_marker`, operator/formatting/space-command name predicates, Greek letters, command symbols, and fraction marker encoding. |
+| `math_parser.h` / `math_parser.cpp` | Recursive-descent parser. Builds an AST from tokens. Supports relations, addition, multiplication, unary and postfix operations, `\frac`, `\hat`, `\mathbf`, `\sqrt`, `\mathcal`, parentheses, brackets, absolute-value bars, sub/superscripts, and matrix environments (`\begin{matrix}…`). |
+| `math_renderer.h` / `math_renderer.cpp` | Renders the AST to HTML. Contains the node-walking core (`render_node`, matrix environments, big-operator/limits markers for display mode) and the public API: `render_inline_formula()` handles inline formulas and `render_block_formula()` handles block formulas. The output may include marker sequences consumed by the Qt preview's math-object layer. |
+| `math_renderer_symbols.h` / `.cpp` | Symbol tables and PUA markers shared by the renderer: `encode_pua_marker`, `axis_operator_marker`, operator/big-operator/limits-operator name predicates (`is_operator_name()`, `is_big_operator_name()`, `is_limits_operator_name()`), formatting/space-command name predicates, Greek letters, command symbols, and fraction marker encoding. |
 | `math_renderer_html.h` / `.cpp` | HTML utilities for the renderer, split out of `math_renderer.cpp`: escaping (`escape_html`), error markup (`inline_error_html`, `block_error_html`, `join_errors`), font wrappers (`plain_letters`, `upright_html`, `double_struck`), and string trimming. Works on plain strings only — no AST types. |
 | `main.cpp` | CLI test harness for reading a `.tex` file and printing the AST. |
 
 ### When to open which file
 
-- **Adding a LaTeX command** → `math_lexer.cpp` (tokenize), `math_parser.cpp` (parse into AST), and `math_renderer.cpp` / `math_renderer_symbols.cpp` (render).
+- **Adding a LaTeX command** → `math_lexer.cpp` (tokenize), `math_parser.cpp` (parse into AST), and `math_renderer.cpp` / `math_renderer_symbols.cpp` (render). Commands with limits (`\sum`, `\lim`, …) additionally need a name predicate in `math_renderer_symbols.cpp` so the renderer can emit big-operator markers in display mode.
 - **Fixing formula parsing** → `math_parser.cpp`.
 - **Fixing HTML formula rendering or generated markers** → `math_renderer.cpp`; string-level HTML utilities (escaping, error markup, font wrappers) live in `math_renderer_html.cpp`.
 - **Adding an AST node type** → `expression_types.h`.
@@ -149,7 +153,7 @@ A standalone library with no Qt dependency that tokenizes source code into typed
 
 `libhighlight.so` is always required by the application, but tree-sitter itself is optional. The Makefile picks the backend at build time:
 
-1. unpacks a `third_party/tree-sitter*.zip|tar.gz` archive if the sources are missing;
+1. unpacks a `tree-sitter*.zip|tar.gz` archive from the project root (`TS_ARCHIVE_DIR ?= $(PROJECT_ROOT)`) if the sources are missing;
 2. uses local `../tree-sitter/tree-sitter*` (headers + `.a` + `queries/highlights.scm`);
 3. falls back to system tree-sitter via `pkg-config`;
 4. otherwise builds `NoopBackend.cpp` — the same API, `available() == false`, empty token lists.
@@ -170,6 +174,8 @@ Query predicates are evaluated in `TreeSitterBackend.cpp`: `#match?`, `#lua-matc
 | `NoopBackend.cpp` | Fallback implementation used when tree-sitter is unavailable. |
 | `ColorScheme.h` / `ColorScheme.cpp` | Maps token types to `TokenStyle` (packed `0xRRGGBB`, bold/italic/underline). Shared by all languages; `style_for()` falls back from a composite type to its parent (`string.special.key → string.special → string`). `default_light()` is the current scheme; loading/editing it from the GUI is a separate task. |
 | `main.cpp` | CLI test harness: prints tokens for a source file. |
+
+The fixture `highlight/highlight_test.md` contains fenced snippets in every integrated language and is opened in the application (or run through the CLI harness) to eyeball highlighting.
 
 ### When to open which file
 
@@ -201,6 +207,7 @@ qt-cpp-loop-harness/
 ├── markdown/              # preview subsystem: graphics view, HTML renderer, code blocks, SVG object
 ├── math/                 # math inline objects: facade, marker scanner, caches, matrix layout
 ├── samples/               # manual visual test fixtures (.md/.svg/.py)
+├── tree-sitter.zip        # optional archive auto-unpacked by highlight/Makefile when sources are missing (TS_ARCHIVE_DIR defaults to the project root)
 ├── history/, plan/        # investigation notes and task plans
 └── build/                # CMake build directories (generated)
 ```
@@ -230,10 +237,13 @@ math/MarkdownMathObjects.cpp
   └─ turns math marker sequences in QTextDocument into Qt inline objects
 
 math/MathSupport.cpp
-  └─ shared caches, font/metrics helpers, mini-document factory (minidoc::*)
+  └─ shared caches, font/metrics helpers, mini-document factory (minidoc::*), global RenderParams
 
 math/MatrixLayout.cpp
   └─ builds and caches matrix/system layouts; draws glyph delimiters
+
+app/MathRenderDialog.cpp
+  └─ live-tunes math::renderParams(); rebuildPreview() is the single preview-rebuild point
 
 markdown/MarkdownCodeBlocks.cpp
   └─ creates copy buttons and scrollable code-block overlays

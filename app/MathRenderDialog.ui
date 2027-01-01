@@ -1,0 +1,450 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>MathRenderDialog</class>
+ <widget class="QDialog" name="MathRenderDialog">
+  <property name="geometry">
+   <rect>
+    <x>0</x>
+    <y>0</y>
+    <width>760</width>
+    <height>620</height>
+   </rect>
+  </property>
+  <property name="windowTitle">
+   <string>Отображение формул</string>
+  </property>
+  <layout class="QVBoxLayout" name="verticalLayout">
+   <item>
+    <widget class="QLabel" name="labelHint">
+     <property name="text">
+      <string>Параметры применяются сразу: превью справа обновляется при изменении значений. Кегль скриптов задаёт размер индексов и степеней; их положение настраивается отдельно (подъём, опускание, зазоры).</string>
+     </property>
+     <property name="wordWrap">
+      <bool>true</bool>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="contentLayout">
+     <item>
+      <layout class="QVBoxLayout" name="paramsLayout">
+       <item>
+        <widget class="QGroupBox" name="groupScripts">
+         <property name="title">
+          <string>Скрипты</string>
+         </property>
+         <layout class="QFormLayout" name="scriptsLayout">
+          <item row="0" column="0">
+           <widget class="QLabel" name="labelScriptScale">
+            <property name="text">
+             <string>Кегль скриптов:</string>
+            </property>
+           </widget>
+          </item>
+          <item row="0" column="1">
+           <widget class="QDoubleSpinBox" name="spinScriptScale">
+            <property name="decimals">
+             <number>2</number>
+            </property>
+            <property name="minimum">
+             <double>0.30</double>
+            </property>
+            <property name="maximum">
+             <double>1.50</double>
+            </property>
+            <property name="singleStep">
+             <double>0.02</double>
+            </property>
+           </widget>
+          </item>
+          <item row="1" column="0">
+           <widget class="QLabel" name="labelSuperScale">
+            <property name="text">
+             <string>Кегль степеней:</string>
+            </property>
+           </widget>
+          </item>
+          <item row="1" column="1">
+           <widget class="QDoubleSpinBox" name="spinSuperScale">
+            <property name="decimals">
+             <number>2</number>
+            </property>
+            <property name="minimum">
+             <double>0.30</double>
+            </property>
+            <property name="maximum">
+             <double>1.50</double>
+            </property>
+            <property name="singleStep">
+             <double>0.02</double>
+            </property>
+           </widget>
+          </item>
+          <item row="2" column="0">
+           <widget class="QLabel" name="labelSubScale">
+            <property name="text">
+             <string>Кегль индексов:</string>
+            </property>
+           </widget>
+          </item>
+          <item row="2" column="1">
+           <widget class="QDoubleSpinBox" name="spinSubScale">
+            <property name="decimals">
+             <number>2</number>
+            </property>
+            <property name="minimum">
+             <double>0.30</double>
+            </property>
+            <property name="maximum">
+             <double>1.50</double>
+            </property>
+            <property name="singleStep">
+             <double>0.02</double>
+            </property>
+           </widget>
+          </item>
+          <item row="3" column="0">
+           <widget class="QLabel" name="labelSuperRise">
+            <property name="text">
+             <string>Подъём степени, em:</string>
+            </property>
+           </widget>
+          </item>
+          <item row="3" column="1">
+           <widget class="QDoubleSpinBox" name="spinSuperRise">
+            <property name="decimals">
+             <number>2</number>
+            </property>
+            <property name="minimum">
+             <double>-0.50</double>
+            </property>
+            <property name="maximum">
+             <double>0.80</double>
+            </property>
+            <property name="singleStep">
+             <double>0.02</double>
+            </property>
+           </widget>
+          </item>
+          <item row="4" column="0">
+           <widget class="QLabel" name="labelSubDrop">
+            <property name="text">
+             <string>Опускание индекса, em:</string>
+            </property>
+           </widget>
+          </item>
+          <item row="4" column="1">
+           <widget class="QDoubleSpinBox" name="spinSubDrop">
+            <property name="decimals">
+             <number>2</number>
+            </property>
+            <property name="minimum">
+             <double>-0.50</double>
+            </property>
+            <property name="maximum">
+             <double>0.80</double>
+            </property>
+            <property name="singleStep">
+             <double>0.02</double>
+            </property>
+           </widget>
+          </item>
+          <item row="5" column="0">
+           <widget class="QLabel" name="labelPairRowGap">
+            <property name="text">
+             <string>Зазор строк пары, em:</string>
+            </property>
+           </widget>
+          </item>
+          <item row="5" column="1">
+           <widget class="QDoubleSpinBox" name="spinPairRowGap">
+            <property name="decimals">
+             <number>2</number>
+            </property>
+            <property name="minimum">
+             <double>-0.50</double>
+            </property>
+            <property name="maximum">
+             <double>0.80</double>
+            </property>
+            <property name="singleStep">
+             <double>0.02</double>
+            </property>
+           </widget>
+          </item>
+          <item row="6" column="0">
+           <widget class="QLabel" name="labelScriptGapX">
+            <property name="text">
+             <string>Зазор по X, em:</string>
+            </property>
+           </widget>
+          </item>
+          <item row="6" column="1">
+           <widget class="QDoubleSpinBox" name="spinScriptGapX">
+            <property name="decimals">
+             <number>2</number>
+            </property>
+            <property name="minimum">
+             <double>-0.50</double>
+            </property>
+            <property name="maximum">
+             <double>0.80</double>
+            </property>
+            <property name="singleStep">
+             <double>0.02</double>
+            </property>
+           </widget>
+          </item>
+         </layout>
+        </widget>
+       </item>
+       <item>
+        <widget class="QGroupBox" name="groupHat">
+         <property name="title">
+          <string>Крышечка</string>
+         </property>
+         <layout class="QFormLayout" name="hatLayout">
+          <item row="0" column="0">
+           <widget class="QLabel" name="labelHatGap">
+            <property name="text">
+             <string>Зазор над аргументом, em:</string>
+            </property>
+           </widget>
+          </item>
+          <item row="0" column="1">
+           <widget class="QDoubleSpinBox" name="spinHatGap">
+            <property name="decimals">
+             <number>2</number>
+            </property>
+            <property name="minimum">
+             <double>0.00</double>
+            </property>
+            <property name="maximum">
+             <double>0.60</double>
+            </property>
+            <property name="singleStep">
+             <double>0.01</double>
+            </property>
+           </widget>
+          </item>
+         </layout>
+        </widget>
+       </item>
+       <item>
+        <widget class="QGroupBox" name="groupSqrt">
+         <property name="title">
+          <string>Корень</string>
+         </property>
+         <layout class="QFormLayout" name="sqrtLayout">
+          <item row="0" column="0">
+           <widget class="QLabel" name="labelSqrtIndexGap">
+            <property name="text">
+             <string>Зазор индекса, em:</string>
+            </property>
+           </widget>
+          </item>
+          <item row="0" column="1">
+           <widget class="QDoubleSpinBox" name="spinSqrtIndexGap">
+            <property name="decimals">
+             <number>2</number>
+            </property>
+            <property name="minimum">
+             <double>-0.30</double>
+            </property>
+            <property name="maximum">
+             <double>0.60</double>
+            </property>
+            <property name="singleStep">
+             <double>0.02</double>
+            </property>
+           </widget>
+          </item>
+         </layout>
+        </widget>
+       </item>
+       <item>
+        <widget class="QGroupBox" name="groupFrac">
+         <property name="title">
+          <string>Дробь</string>
+         </property>
+         <layout class="QFormLayout" name="fracLayout">
+          <item row="0" column="0">
+           <widget class="QLabel" name="labelFracBarGap">
+            <property name="text">
+             <string>Зазор у черты дроби, em:</string>
+            </property>
+           </widget>
+          </item>
+          <item row="0" column="1">
+           <widget class="QDoubleSpinBox" name="spinFracBarGap">
+            <property name="decimals">
+             <number>2</number>
+            </property>
+            <property name="minimum">
+             <double>-0.50</double>
+            </property>
+            <property name="maximum">
+             <double>0.80</double>
+            </property>
+            <property name="singleStep">
+             <double>0.02</double>
+            </property>
+           </widget>
+          </item>
+         </layout>
+        </widget>
+       </item>
+       <item>
+        <widget class="QGroupBox" name="groupOperators">
+         <property name="title">
+          <string>Операторы</string>
+         </property>
+         <layout class="QFormLayout" name="operatorsLayout">
+          <item row="0" column="0">
+           <widget class="QLabel" name="labelOperatorAxisShift">
+            <property name="text">
+             <string>Смещение по вертикали, em:</string>
+            </property>
+           </widget>
+          </item>
+          <item row="0" column="1">
+           <widget class="QDoubleSpinBox" name="spinOperatorAxisShift">
+            <property name="decimals">
+             <number>2</number>
+            </property>
+            <property name="minimum">
+             <double>-0.50</double>
+            </property>
+            <property name="maximum">
+             <double>0.80</double>
+            </property>
+            <property name="singleStep">
+             <double>0.02</double>
+            </property>
+           </widget>
+          </item>
+          <item row="1" column="0">
+           <widget class="QLabel" name="labelOperatorGap">
+            <property name="text">
+             <string>Зазор вокруг, em:</string>
+            </property>
+           </widget>
+          </item>
+          <item row="1" column="1">
+           <widget class="QDoubleSpinBox" name="spinOperatorGap">
+            <property name="decimals">
+             <number>2</number>
+            </property>
+            <property name="minimum">
+             <double>-0.50</double>
+            </property>
+            <property name="maximum">
+             <double>0.80</double>
+            </property>
+            <property name="singleStep">
+             <double>0.02</double>
+            </property>
+           </widget>
+          </item>
+         </layout>
+        </widget>
+       </item>
+       <item>
+        <spacer name="paramsSpacer">
+         <property name="orientation">
+          <enum>Qt::Vertical</enum>
+         </property>
+         <property name="sizeHint" stdset="0">
+          <size>
+           <width>20</width>
+           <height>10</height>
+          </size>
+         </property>
+        </spacer>
+       </item>
+      </layout>
+     </item>
+     <item>
+      <widget class="QTextEdit" name="previewView">
+       <property name="minimumSize">
+        <size>
+         <width>260</width>
+         <height>260</height>
+        </size>
+       </property>
+       <property name="frameShape">
+        <enum>QFrame::StyledPanel</enum>
+       </property>
+       <property name="readOnly">
+        <bool>true</bool>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <widget class="QLabel" name="labelValues">
+     <property name="text">
+      <string/>
+     </property>
+     <property name="wordWrap">
+      <bool>true</bool>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="buttonLayout">
+     <item>
+      <widget class="QPushButton" name="btnDefaults">
+       <property name="text">
+        <string>По умолчанию</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <spacer name="horizontalSpacer">
+       <property name="orientation">
+        <enum>Qt::Horizontal</enum>
+       </property>
+       <property name="sizeHint" stdset="0">
+        <size>
+         <width>40</width>
+         <height>20</height>
+        </size>
+       </property>
+      </spacer>
+     </item>
+     <item>
+      <widget class="QPushButton" name="btnOk">
+       <property name="text">
+        <string>ОК</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="btnCancel">
+       <property name="text">
+        <string>Отмена</string>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections>
+  <connection>
+   <sender>btnOk</sender>
+   <signal>clicked()</signal>
+   <receiver>MathRenderDialog</receiver>
+   <slot>accept()</slot>
+  </connection>
+  <connection>
+   <sender>btnCancel</sender>
+   <signal>clicked()</signal>
+   <receiver>MathRenderDialog</receiver>
+   <slot>reject()</slot>
+  </connection>
+ </connections>
+</ui>

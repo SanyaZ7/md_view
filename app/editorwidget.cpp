@@ -808,6 +808,27 @@ void EditorWidget::syncScrollFromMarkdownView()
     m_syncingScroll = false;
 }
 
+void EditorWidget::reparseMarkdown()
+{
+    /*
+     * Параметры рендера формул влияют на отрисовку документа, поэтому
+     * перерисовываем принудительно: временный переход в rendered-режим
+     * не нужен — достаточно пересобрать HTML и установить документ.
+     */
+    if (!m_markdownView) {
+        return;
+    }
+
+    const QString source_text = m_editor->toPlainText();
+    const QByteArray utf8Text = source_text.toUtf8();
+    const std::string markdown(utf8Text.constData(), static_cast<std::size_t>(utf8Text.size()));
+
+    MarkdownParser parser;
+    const std::vector<MarkdownNode> document = parser.parse(markdown);
+
+    m_markdownView->setDocument(document);
+}
+
 void EditorWidget::updateMarkdownView()
 {
     if (!m_renderMd) {

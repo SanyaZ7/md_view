@@ -22,6 +22,71 @@ namespace math {
  */
 inline constexpr qreal kScriptScale = 0.56;
 
+/*
+ * Настраиваемые параметры отрисовки формул (диалог «Вид → Отображение
+ * формул…»). Все относительные величины заданы в em базового шрифта,
+ * масштабы — долей кегля.
+ */
+struct RenderParams {
+    /* Кегль скриптов: нижние индексы, степени, пределы операторов. */
+    qreal scriptScale = kScriptScale;
+
+    /* Относительный кегль верхних скриптов (степеней), 1.0 = как scriptScale. */
+    qreal superScale = 1.0;
+    /* Относительный кегль нижних скриптов (индексов), 1.0 = как scriptScale. */
+    qreal subScale = 1.0;
+
+    /* Подъём верхнего скрипта над базовой линией, em. */
+    qreal superRise = 0.32;
+    /* Опускание нижнего скрипта под базовую линию, em. */
+    qreal subDrop = 0.12;
+    /* Дополнительный зазор между строками пары a_i^b (по pairRowGap/2 к каждой), em. */
+    qreal pairRowGap = 0.36;
+    /* Горизонтальный зазор скрипта от основания, em. */
+    qreal scriptGapX = 0.04;
+
+    /* Зазор между крышечкой \hat и аргументом, em. */
+    qreal hatGap = 0.04;
+
+    /* Смещение операторов + − = по вертикали относительно math axis, em. */
+    qreal operatorAxisShift = 0.0;
+    /* Дополнительный зазор вокруг операторов + − =, em. */
+    qreal operatorGap = 0.0;
+
+    /*
+     * Зазор от черты дроби до числителя и знаменателя, em.
+     * Это основной регулятор «сжатия» дроби по высоте: меньше —
+     * плотнее, больше — просторнее.
+     */
+    qreal fracBarGap = 0.08;
+
+    /*
+     * Зазор от низа индекса \sqrt[n]{...} до кромки radical, em.
+     * Индекс sit-ит на диагонали radical: меньше — индекс выше.
+     */
+    qreal sqrtIndexGap = 0.18;
+};
+
+/* Глобальные параметры отрисовки формул. */
+RenderParams& renderParams();
+
+/*
+ * Версия параметров рендера: увеличивается при каждом изменении
+ * параметров и включается в ключи кэшей, поэтому устаревшие записи
+ * просто перестают находиться (кэш «сам сбрасывается»).
+ */
+quint64 renderParamsVersion();
+
+/* Увеличивает счётчик версии параметров. */
+void bumpRenderParamsVersion();
+
+/*
+ * Сбрасывает кэши, зависящие от параметров (QPixmapCache и кэш
+ * измерений). Вызывать после изменения renderParams() до перерисовки
+ * документов; кэш раскладки матриц сбрасывается по версии сам.
+ */
+void clearRenderCaches();
+
 /* --- протокол маркеров (значения фиксированы, менять нельзя) --- */
 inline constexpr QChar FracBegin(0xE000);
 inline constexpr QChar FracSep(0xE001);
@@ -105,6 +170,14 @@ inline constexpr QChar ScriptPairBegin(0xE093);
 inline constexpr QChar ScriptPairSep(0xE094);
 inline constexpr QChar ScriptPairEnd(0xE095);
 
+/*
+ * Индекс корня \sqrt[n]{...}: стоит сразу после SqrtBegin:
+ *   U+E010 U+E096 <степень HTML> U+E097 <подкоренное> U+E011
+ * Новый диапазон добавлен в конец протокола (E096/E097).
+ */
+inline constexpr QChar SqrtIndexBegin(0xE096);
+inline constexpr QChar SqrtIndexEnd(0xE097);
+
 enum class Kind : int { Frac, Sqrt, Hat, Operator, Overline, Matrix, BigOp, Delimiter, Script };
 
 /* Корневой диапазон маркеров: begin — открывающий маркер, end — закрывающий. */
@@ -141,6 +214,8 @@ inline constexpr int DelimLeft = QTextFormat::UserProperty + 8;
 inline constexpr int DelimRight = QTextFormat::UserProperty + 9;
 /* Степень/индекс: режим ('u'/'d'). */
 inline constexpr int ScriptMode = QTextFormat::UserProperty + 10;
+/* Индекс корня \sqrt[n]{...} (пусто для \sqrt{...}). */
+inline constexpr int SqrtIndex = QTextFormat::UserProperty + 11;
 } // namespace prop
 
 /* --- кэши --- */
@@ -164,7 +239,7 @@ struct PartMetrics {
 PartMetrics measurePart(const QString& html, const QFont& font);
 
 namespace minidoc {
-/* Дробь рисуется чуть меньше основного текста, как в TeX (factor 0.9). */
+/* Уменьшенный шрифт для частей формул (скрипты, дроби). */
 QFont scaledFont(const QFont& base_font, qreal factor);
 std::unique_ptr<QTextDocument> create(const QString& html, const QFont& part_font);
 void paint(QPainter* painter, QTextDocument* document);

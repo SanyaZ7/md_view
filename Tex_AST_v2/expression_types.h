@@ -122,17 +122,32 @@ struct CommandNode final : AstNode {
 struct CommandWithArgument final : AstNode {
     std::string name;
     AstNodePtr argument;
+    /*
+     * Опциональный аргумент в квадратных скобках (\sqrt[n]{...}):
+     * степень корня. nullptr, если аргумента нет.
+     */
+    AstNodePtr optional_argument;
 
     CommandWithArgument(
         std::string name,
-        AstNodePtr argument
+        AstNodePtr argument,
+        AstNodePtr optional_argument = nullptr
     )
         : name(std::move(name)),
-          argument(std::move(argument)) {
+          argument(std::move(argument)),
+          optional_argument(std::move(optional_argument)) {
     }
 
     void print(std::ostream& out) const override {
-        out << '\\' << name << '{';
+        out << '\\' << name;
+
+        if (optional_argument) {
+            out << '[';
+            optional_argument->print(out);
+            out << ']';
+        }
+
+        out << '{';
 
         if (argument) {
             argument->print(out);

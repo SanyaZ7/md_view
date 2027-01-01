@@ -1,9 +1,11 @@
 #include "settingsdialog.h"
+#include "MathRenderDialog.h"
 #include "./ui_settingsdialog.h"
 
 SettingsDialog::SettingsDialog(const Settings &settings, QWidget *parent)
     : QDialog(parent)
     , ui(new Ui::SettingsDialog)
+    , m_mathRender(settings.mathRender)
 {
     ui->setupUi(this);
     loadFromSettings(settings);
@@ -12,6 +14,16 @@ SettingsDialog::SettingsDialog(const Settings &settings, QWidget *parent)
     connect(ui->chkLimitCodeBlockHeight, &QCheckBox::toggled,
             this, &SettingsDialog::updateCodeBlockLinesVisibility);
     updateCodeBlockLinesVisibility();
+
+    /* Параметры формул настраиваются в отдельном диалоге (Вид → …). */
+    connect(ui->btnMathRender, &QPushButton::clicked, this, [this]() {
+        MathRenderDialog dlg(this);
+        if (dlg.exec() == QDialog::Accepted) {
+            /* Диалог уже применил значения глобально; запоминаем их,
+             * чтобы «ОК» в этом диалоге не вернул прежние. */
+            m_mathRender = math::renderParams();
+        }
+    });
 }
 
 SettingsDialog::~SettingsDialog()
@@ -23,6 +35,9 @@ Settings SettingsDialog::settings() const
 {
     Settings s;
     saveToSettings(s);
+    /* Параметры формул живут в отдельном диалоге: сохраняем те,
+     * что действовали, а не значения по умолчанию. */
+    s.mathRender = m_mathRender;
     return s;
 }
 

@@ -22,6 +22,44 @@
 
 namespace math {
 
+RenderParams& renderParams()
+{
+    static RenderParams params;
+    return params;
+}
+
+namespace {
+/* Единый счётчик версии параметров (см. renderParamsVersion()). */
+quint64& paramsVersionCounter()
+{
+    static quint64 counter = 1;
+    return counter;
+}
+} // namespace
+
+quint64 renderParamsVersion()
+{
+    return paramsVersionCounter();
+}
+
+void bumpRenderParamsVersion()
+{
+    ++paramsVersionCounter();
+}
+
+void clearRenderCaches()
+{
+    QPixmapCache::clear();
+    /*
+     * Кэши измерений и раскладки матриц ключуются строкой, включающей
+     * renderParamsVersion(), поэтому увеличение версии делает их
+     * записи недостижимыми. Явной очистки QHash-кэшей не требуется:
+     * при переполнении они очищаются сами (см. cachedSize() и
+     * math::matrix::layoutFor()).
+     */
+    bumpRenderParamsVersion();
+}
+
 /*
  * Кэш готовых изображений inline-объектов.
  *
@@ -108,7 +146,13 @@ QSizeF cachedSize(
 {
     static QHash<QString, QSizeF> cache;
 
-    const auto it = cache.constFind(key);
+    /*
+     * Версия параметров входит в ключ: после изменения параметров
+     * рендера старые записи перестают находиться.
+     */
+    const QString full_key = QString::number(renderParamsVersion()) + QLatin1Char('|') + key;
+
+    const auto it = cache.constFind(full_key);
 
     if (it != cache.constEnd()) {
         return it.value();
@@ -120,7 +164,7 @@ QSizeF cachedSize(
         cache.clear();
     }
 
-    cache.insert(key, size);
+    cache.insert(full_key, size);
     return size;
 }
 
@@ -304,6 +348,20 @@ QString extractHtmlFragment(QTextDocument* document, int begin, int endInclusive
     static const QRegularExpression block_tags(QStringLiteral("</?(?:p|li|ul|ol|h[1-6]|blockquote|table|tbody|thead|tr|td|th)\\b[^>]*>"), QRegularExpression::CaseInsensitiveOption);
 
     fragment.remove(block_tags);
+
+    /*
+     * Qt сериализует выделение с явными font-family/font-size от
+     * исходного документа. В мини-документе эти декларации
+     * перекрыли бы шрифт части (скриптовый, уменьшенный для дроби),
+     * поэтому убираем их: кегль и гарнитуру задаёт defaultFont
+     * мини-документа. Курсив и жирность (font-style/font-weight)
+     * сохраняются — они часть содержимого (<i>, \mathbf).
+     */
+    static const QRegularExpression font_size(QStringLiteral("font-size\\s*:[^;\"]*;?"), QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression font_family(QStringLiteral("font-family\\s*:[^;\"]*;?"), QRegularExpression::CaseInsensitiveOption);
+
+    fragment.remove(font_size);
+    fragment.remove(font_family);
 
     return fragment.trimmed();
 }

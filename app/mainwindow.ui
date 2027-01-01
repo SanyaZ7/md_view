@@ -52,6 +52,8 @@
     <property name="title">
      <string>Вид</string>
     </property>
+    <addaction name="actionMathRender"/>
+    <addaction name="separator"/>
     <addaction name="actionSettings"/>
    </widget>
    <addaction name="menuFile"/>
@@ -144,6 +146,17 @@
    </property>
    <property name="shortcut">
     <string>Ctrl+,</string>
+   </property>
+  </action>
+  <action name="actionMathRender">
+   <property name="text">
+    <string>Отображение формул…</string>
+   </property>
+   <property name="toolTip">
+    <string>Параметры отрисовки LaTeX-формуел (Ctrl+Shift+M)</string>
+   </property>
+   <property name="shortcut">
+    <string>Ctrl+Shift+M</string>
    </property>
   </action>
  </widget>

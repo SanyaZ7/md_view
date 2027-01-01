@@ -43,6 +43,7 @@ private slots:
     void openDirectory(const QString &initialPath = QString());
     void closeTab(int index = -1);
     void showSettings();
+    void showMathRenderDialog();
     void saveCurrentTab();
     void saveAllTabs();
     void onEditorTextChanged();
@@ -57,6 +58,8 @@ private:
     int findTabForFile(const QString &filePath) const;
     void updateStatusBar();
     void applySettingsToAllTabs();
+    // Применяет параметры отрисовки формул и перерисовывает вкладки.
+    void applyMathRenderParams();
     void updateTabTitle(int index, bool modified);
     bool saveEditor(EditorWidget *editor);
 

@@ -2,6 +2,7 @@
 #define SETTINGS_H
 
 #include <QString>
+#include "MathSupport.h"
 
 struct Settings
 {
@@ -15,6 +16,9 @@ struct Settings
 
     // Ширина табуляции в пробелах (применяется и в редакторе, и в блоках кода).
     int  tabStopWidth         = 4;
+
+    // Параметры отрисовки LaTeX-формуел (диалог «Отображение формул…»).
+    math::RenderParams mathRender;
 };
 
 // Путь к файлу настроек (в папке проекта)

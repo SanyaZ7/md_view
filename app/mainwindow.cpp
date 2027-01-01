@@ -1,5 +1,6 @@
 #include "mainwindow.h"
 #include "settingsdialog.h"
+#include "MathRenderDialog.h"
 #include "editorwidget.h"       // новый заголовок
 #include "SearchPanel.h"
 #include "OpenDirectoryDialog.h"
@@ -92,6 +93,9 @@ MainWindow::MainWindow(QWidget *parent)
     ui->tabWidget->setMovable(true);
     m_settings = loadSettings();
 
+    /* Параметры формул из настроек применяются до открытия вкладок. */
+    math::renderParams() = m_settings.mathRender;
+
     setAcceptDrops(true);
 
     connect(ui->tabWidget, &QTabWidget::tabCloseRequested,
@@ -125,6 +129,8 @@ MainWindow::MainWindow(QWidget *parent)
             this, &MainWindow::closeTab);
     connect(ui->actionSettings, &QAction::triggered,
             this, &MainWindow::showSettings);
+    connect(ui->actionMathRender, &QAction::triggered,
+            this, &MainWindow::showMathRenderDialog);
 	connect(ui->actionSave, &QAction::triggered, this, &MainWindow::saveCurrentTab);
 	connect(ui->actionSaveAll, &QAction::triggered, this, &MainWindow::saveAllTabs);
 }
@@ -461,12 +467,47 @@ void MainWindow::showSettings()
     }
 }
 
+void MainWindow::showMathRenderDialog()
+{
+    MathRenderDialog dlg(this);
+
+    /*
+     * Параметры применяются в диалоге сразу (live), поэтому при
+     * каждом изменении перерисовываем все открытые вкладки. При
+     * «Отмене» диалог сам возвращает исходные значения и тоже
+     * эмитит paramsChanged — перерисовка не нужна, но безвредна.
+     */
+    connect(&dlg, &MathRenderDialog::paramsChanged, this, [this](math::RenderParams) {
+        applyMathRenderParams();
+    });
+
+    dlg.exec();
+}
+
 void MainWindow::applySettingsToAllTabs()
 {
     for (int i = 0; i < ui->tabWidget->count(); ++i) {
         EditorWidget *editor = qobject_cast<EditorWidget*>(ui->tabWidget->widget(i));
         if (editor) {
             editor->applySettings(m_settings);
+        }
+    }
+}
+
+/*
+ * Перерисовывает все вкладки после изменения параметров отрисовки
+ * формул. Глобальное состояние renderParams() здесь НЕ трогается:
+ * во время работы диалога «Отображение формул…» единственным
+ * источником параметров является сам диалог (он уже записал их в
+ * renderParams() и сбросил кэши). Загрузка значений из настроек
+ * происходит отдельно — в конструкторе.
+ */
+void MainWindow::applyMathRenderParams()
+{
+    for (int i = 0; i < ui->tabWidget->count(); ++i) {
+        EditorWidget *editor = qobject_cast<EditorWidget*>(ui->tabWidget->widget(i));
+        if (editor) {
+            editor->reparseMarkdown();
         }
     }
 }
@@ -707,6 +748,9 @@ void MainWindow::closeEvent(QCloseEvent *event)
         ui->tabWidget->removeTab(index);
         delete widget;
     }
+
+    /* Параметры формул сохраняются вместе с остальными настройками. */
+    saveSettings(m_settings);
 
     event->accept();
 }

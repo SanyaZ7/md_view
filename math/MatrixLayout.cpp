@@ -223,16 +223,16 @@ MatrixLayout buildLayout(const QString& content, const QFont& base_font)
     for (qreal width : layout.col_widths) {
         layout.grid_width += width;
     }
-    layout.grid_width += kHPad * qMax(0, cols - 1);
+    layout.grid_width += kHPad() * qMax(0, cols - 1);
 
     for (qreal height : layout.row_heights) {
         layout.grid_height += height;
     }
-    layout.grid_height += kVPad * qMax(0, static_cast<int>(layout.rows.size()) - 1);
+    layout.grid_height += kVPad() * qMax(0, static_cast<int>(layout.rows.size()) - 1);
 
     const QFontMetricsF fm(base_font);
 
-    layout.delim_height = layout.grid_height + 2.0 * kDelimPad;
+    layout.delim_height = layout.grid_height + 2.0 * kDelimPad();
 
     if (!layout.left_delim.isEmpty()) {
         layout.left_width = fm.horizontalAdvance(layout.left_delim);
@@ -243,10 +243,10 @@ MatrixLayout buildLayout(const QString& content, const QFont& base_font)
 
     layout.total_width = layout.grid_width;
     if (!layout.left_delim.isEmpty()) {
-        layout.total_width += layout.left_width + kDelimGap;
+        layout.total_width += layout.left_width + kDelimGap();
     }
     if (!layout.right_delim.isEmpty()) {
-        layout.total_width += layout.right_width + kDelimGap;
+        layout.total_width += layout.right_width + kDelimGap();
     }
 
     layout.total_height = qMax(layout.grid_height, layout.delim_height);
@@ -420,7 +420,12 @@ void drawDelimiter(QPainter* painter, const QString& glyph, const QFont& font, q
 std::shared_ptr<const MatrixLayout> layoutFor(const QString& content, const QFont& base_font)
 {
     static QHash<QString, std::shared_ptr<const MatrixLayout>> cache;
-    const QString cache_key = base_font.key() + QLatin1Char('|') + content;
+    /*
+     * Версия параметров входит в ключ: после изменения отступов
+     * матрицы (диалог «Отображение формул…») старые записи просто
+     * перестают находиться.
+     */
+    const QString cache_key = QString::number(math::renderParamsVersion()) + QLatin1Char('|') + base_font.key() + QLatin1Char('|') + content;
     const auto it = cache.constFind(cache_key);
     if (it != cache.constEnd()) {return it.value();}
     std::shared_ptr<const MatrixLayout> layout = std::make_shared<MatrixLayout>(buildLayout(content, base_font));

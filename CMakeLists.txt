@@ -165,6 +165,10 @@ set(PROJECT_SOURCES
     app/settingsdialog.h
     app/settingsdialog.ui
 
+    app/MathRenderDialog.cpp
+    app/MathRenderDialog.h
+    app/MathRenderDialog.ui
+
     app/OpenDirectoryDialog.cpp
     app/OpenDirectoryDialog.h
     app/OpenDirectoryDialog.ui

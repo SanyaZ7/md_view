@@ -57,12 +57,18 @@ static inline bool is_tight_pair(const AstNode& left_node, const AstNode& right_
     if (ends_with_space_command(left_node)) return true;
 
     /*
-     * Функция или выражение перед "(" пишется слитно: f(x, y), n(n+1), \max(a,b).
+     * Функция или выражение перед "(" пишется слитно: \max(a,b).
      * Но после закрывающей скобки перед следующей открывающей остаётся
-     * тонкий пробел: (n+1)(2n+1) не слипается.
+     * тонкий пробел: (n+1)(2n+1) не слипается. Курсивная буква перед
+     * "(" тоже отделяется тонким пробелом: правый наклон f, n, ...
+     * иначе наезжает на скобку.
      */
     if (const Group* group = dynamic_cast<const Group*>(&right_node)) {
-        if (group->open == "(") return !ends_with_closing_group(left_node);
+        if (group->open == "(") {
+            if (ends_with_closing_group(left_node)) return false;
+            if (dynamic_cast<const Identifier*>(&left_node)) return false;
+            return true;
+        }
     }
 
     /*
@@ -397,6 +403,18 @@ static inline std::string render_node(const AstNode& node, const RenderContext& 
              * MarkdownGraphicsView превратит её в inline-объект, который рисует radical слева и полную
              * надчёркивающую черту (vinculum) над всем подкорренным выражением.
              */
+            /*
+             * \sqrt[n]{...}: степень корня передаётся дополнительно
+             * (U+E096 <степень> U+E097) перед аргументом. Внешний
+             * слой рисует индекс над левой частью radical.
+             */
+            if (command->optional_argument) {
+                const RenderContext script_context{false, true};
+                const std::string index_html = render_node(*command->optional_argument, script_context);
+                return encode_pua_marker(0xE010) + encode_pua_marker(0xE096) + index_html +
+                       encode_pua_marker(0xE097) + argument + encode_pua_marker(0xE011);
+            }
+
             return encode_pua_marker(0xE010) + argument + encode_pua_marker(0xE011);
         }
 
